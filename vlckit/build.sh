@@ -21,7 +21,7 @@
 set -eu
 
 VLCKIT_TAG=3.7.3
-VERSION=3.7.3-6
+VERSION=3.7.3-7
 
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "${1:-build/vlckit}" "${VLCKIT_WORK:-build/vlckit-src}"
@@ -37,6 +37,9 @@ cp "$here"/vlc/*.patch "$here"/../vlc/*.patch libvlc/patches/
 
 # Homebrew's autoconf adds -std=gnu23, which the K&R C in some contribs does not compile under.
 export ac_cv_prog_cc_c23=no
+# configure's link test finds pipe2 in the SDK, which declares it for macOS, iOS and tvOS 27, so vlc_pipe would call a
+# weak import that is NULL on an older system, macOS 15's among them (yonto-app/yonto-player#3798).
+export ac_cv_func_pipe2=no
 export GPL_SH="$here/../vlc/gpl.sh"
 ./buildMobileVLCKit.sh -f
 ./buildMobileVLCKit.sh -t -f
@@ -57,6 +60,12 @@ check() {
   if strings -a "$binary" | grep -q -E 'x264 advanced options|DVDOpen' ||
       nm -a "$binary" | grep -q -E 'RenderYadif|vbi_decoder_new|vlc_entry__(audio_filter_channel_mixer_(dolby|mono)|control_dummy|misc_rtsp|video_filter_rotate)$'; then
     echo "$binary holds GPL code" >&2
+    exit 1
+  fi
+  # The Mac's getentropy is weak too, but it is macOS 10.12's, older than the deployment target.
+  weak="$(nm -m -arch arm64 "$binary" | sed -n 's/.*(undefined) weak external \(_[^ ]*\) (from libSystem)$/\1/p' | grep -v -x _getentropy || true)"
+  if [ -n "$weak" ]; then
+    echo "$binary weak-links libSystem's $weak, which is NULL on a system older than the SDK" >&2
     exit 1
   fi
 }

@@ -42,13 +42,14 @@ This is VLCKit 3.7.3 built from VideoLAN's own sources as VideoLAN configures it
 - Since 3.7.3-4, Dolby TrueHD and MLP decode: VLCKit's own `0003-Enable-System-DL.patch` turns FFmpeg's mlp decoder, demuxer and parser off, and the TrueHD decoder needs the mlp parser, so a TrueHD track played silent; `vlckit/vlc/0105-…patch` keeps FFmpeg's defaults. 3.7.3-4 also has `../vlc/0201-…patch` (a decoder made while paused is told of the pause), which 3.7.3-3 was built without.
 - Since 3.7.3-5, nothing GPL is in it: Real RTSP and libzvbi are off (teletext falls back to VLC's own decoder), deinterlace is built without Yadif (`../vlc/0203-…patch`), and every plugin made from a GPL source file, which `../vlc/gpl.sh` lists, is deleted before linking (`buildMobileVLCKit.patch`). 3.7.3-5 also has `../vlc/0202-…patch` (a subtitle file gets an id no other track holds), which 3.7.3-4 was built before. 3.7.3-5 was built but never released; 3.7.3-6 replaces it.
 - Since 3.7.3-6, `libvlc_video_set_sub_margin` sets the subtitles' distance from the foot of the picture on a player already playing, so an app can keep them above its controls (`../vlc/0204-…patch`).
+- Since 3.7.3-7, libVLC is configured without `pipe2`, which the Xcode 27 SDKs declare for macOS, iOS and tvOS 27 alone: 3.7.3-6 called it through a NULL pointer on the first network read on macOS 15. `build.sh` now also fails when a framework weak-links any libSystem function but the Mac's `getentropy`.
 
-Like VideoLAN's, it is built with `--disable-gpl`, and `build.sh` fails when the result holds no libbluray, no AVS+ decoder, no TrueHD decoder, a GPL string or a GPL plugin's symbol, or when libVLC itself is built from a GPL source.
+Like VideoLAN's, it is built with `--disable-gpl`, and `build.sh` fails when the result holds no libbluray, no AVS+ decoder, no TrueHD decoder, a GPL string or a GPL plugin's symbol, a weak libSystem import, or when libVLC itself is built from a GPL source.
 
 | | |
 | --- | --- |
-| Artifacts | `MobileVLCKit-3.7.3-6.tar.xz` (iOS: arm64, and arm64 and x86_64 for the simulator), `TVVLCKit-3.7.3-6.tar.xz` (tvOS: arm64, and arm64 and x86_64 for the simulator) and `VLCKit-3.7.3-6.tar.xz` (the Mac: arm64 and x86_64), on this repository's release `vlckit-3.7.3-6` (earlier versions stay on their own releases) |
-| SHA-256 | `96327f1ca8b585a6b93514357d38a1a7abde19a9050ad1ac1c823c111ba05d5d` (MobileVLCKit), `13dae5844782fc3f236831816989703e9caca0fff0183b7ec75fffc7e2ab2c66` (TVVLCKit), `2de90a8228665ada01d803599c44cd16a194d07c28ace1da35bd8f56cc877235` (VLCKit) |
+| Artifacts | `MobileVLCKit-3.7.3-7.tar.xz` (iOS: arm64, and arm64 and x86_64 for the simulator), `TVVLCKit-3.7.3-7.tar.xz` (tvOS: arm64, and arm64 and x86_64 for the simulator) and `VLCKit-3.7.3-7.tar.xz` (the Mac: arm64 and x86_64), on this repository's release `vlckit-3.7.3-7` (earlier versions stay on their own releases) |
+| SHA-256 | `9008b856e20a0d06457e978ee5a34ea0785ec30576cb782eddff58dae7992f7c` (MobileVLCKit), `41d67b6fd739037935b707cd31c7cd5bcaa6753ba9b6f6f675d45eaf788b8464` (TVVLCKit), `e65139b4cf0d1f8a840ad099fd075a52e1a668f836040d3fe463c4171875b50b` (VLCKit) |
 | Licence | LGPL-2.1-or-later (`COPYING.LGPL-2.1`) |
 | Source | https://code.videolan.org/videolan/VLCKit (tag `3.7.3`), and the VLC commit and patches that tag's `buildMobileVLCKit.sh` fetches and applies, with `vlckit/vlc/`'s and `vlc/`'s (not `vlc/desktop/`'s) |
 | Recipe | `vlckit/build.sh`, which needs macOS with Xcode and the tools its header lists; it is the exact script that makes the archives |
