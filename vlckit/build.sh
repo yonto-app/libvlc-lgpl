@@ -63,11 +63,15 @@ check() {
     exit 1
   fi
   # The Mac's getentropy is weak too, but it is macOS 10.12's, older than the deployment target.
-  weak="$(nm -m -arch arm64 "$binary" | sed -n 's/.*(undefined) weak external \(_[^ ]*\) (from libSystem)$/\1/p' | grep -v -x _getentropy || true)"
-  if [ -n "$weak" ]; then
-    echo "$binary weak-links libSystem's $weak, which is NULL on a system older than the SDK" >&2
-    exit 1
-  fi
+  archs="$(lipo -archs "$binary")"
+  for arch in $archs; do
+    imports="$(nm -m -arch "$arch" "$binary")"
+    weak="$(echo "$imports" | sed -n 's/.*(undefined) weak external \(_[^ ]*\) (from libSystem)$/\1/p' | grep -v -x _getentropy || true)"
+    if [ -n "$weak" ]; then
+      echo "$binary ($arch) weak-links libSystem's $weak, which is NULL on a system older than the SDK" >&2
+      exit 1
+    fi
+  done
 }
 check build/MobileVLCKit.xcframework/ios-arm64/MobileVLCKit.framework/MobileVLCKit
 check build/TVVLCKit.xcframework/tvos-arm64/TVVLCKit.framework/TVVLCKit
