@@ -1,0 +1,84 @@
+From 5297a410f56ebfb1bd98a02f29315de22716947c Mon Sep 17 00:00:00 2001
+Message-Id: <489be351071090af7bf5c5b86957e82d838f191d.1796000100.git.336298264+yonto-app@users.noreply.github.com>
+From: yonto-app <336298264+yonto-app@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 07:29:33 +1300
+Subject: [PATCH] Media: tell a subtitle track's codec
+
+A SubtitleTrack's fourcc is the container's own, which most demuxers leave at 0, and its codec a description, so an app could not tell a text track from one drawn as pictures. codecFourcc is the fourcc of the codec libVLC decodes it with.
+
+Message-Id: <489be351071090af7bf5c5b86957e82d838f191d.1796000100.git.336298264+yonto-app@users.noreply.github.com>
+---
+ libvlc/jni/libvlcjni-media.c                          | 3 ++-
+ libvlc/jni/libvlcjni.c                                | 2 +-
+ libvlc/src/org/videolan/libvlc/Media.java             | 4 ++--
+ libvlc/src/org/videolan/libvlc/interfaces/IMedia.java | 5 ++++-
+ 4 files changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/libvlc/jni/libvlcjni-media.c b/libvlc/jni/libvlcjni-media.c
+index 8cb696e..5ce117c 100644
+--- a/libvlc/jni/libvlcjni-media.c
++++ b/libvlc/jni/libvlcjni-media.c
+@@ -482,7 +482,8 @@ media_track_to_object(JNIEnv *env, libvlc_media_track_t *p_tracks)
+                                 (jint)p_tracks->i_bitrate,
+                                 jlanguage,
+                                 jdescription,
+-                                jencoding);
++                                jencoding,
++                                (jint)p_tracks->i_codec);
+             if (jencoding)
+                 (*env)->DeleteLocalRef(env, jencoding);
+             break;
+diff --git a/libvlc/jni/libvlcjni.c b/libvlc/jni/libvlcjni.c
+index f7c74d3..71b1b96 100644
+--- a/libvlc/jni/libvlcjni.c
++++ b/libvlc/jni/libvlcjni.c
+@@ -229,7 +229,7 @@ jint JNI_OnLoad(JavaVM *vm, void *reserved)
+            fields.Media.createSubtitleTrackFromNativeID,
+            fields.Media.clazz,
+            "createSubtitleTrackFromNative",
+-           "(Ljava/lang/String;Ljava/lang/String;IIIIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)"
++           "(Ljava/lang/String;Ljava/lang/String;IIIIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;I)"
+            "Lorg/videolan/libvlc/interfaces/IMedia$Track;");
+ 
+     GET_ID(GetStaticMethodID,
+diff --git a/libvlc/src/org/videolan/libvlc/Media.java b/libvlc/src/org/videolan/libvlc/Media.java
+index 58a40ec..ecdd32b 100644
+--- a/libvlc/src/org/videolan/libvlc/Media.java
++++ b/libvlc/src/org/videolan/libvlc/Media.java
+@@ -60,10 +60,10 @@ public class Media extends VLCObject<IMedia.Event> implements IMedia {
+     @SuppressWarnings("unused") /* Used from JNI */
+     private static Track createSubtitleTrackFromNative(String codec, String originalCodec, int fourcc, int id, int profile,
+             int level, int bitrate, String language, String description,
+-            String encoding) {
++            String encoding, int codecFourcc) {
+         return new SubtitleTrack(codec, originalCodec, fourcc, id, profile,
+                 level, bitrate, language, description,
+-                encoding);
++                encoding, codecFourcc);
+     }
+ 
+     @SuppressWarnings("unused") /* Used from JNI */
+diff --git a/libvlc/src/org/videolan/libvlc/interfaces/IMedia.java b/libvlc/src/org/videolan/libvlc/interfaces/IMedia.java
+index 151e38e..08b2689 100644
+--- a/libvlc/src/org/videolan/libvlc/interfaces/IMedia.java
++++ b/libvlc/src/org/videolan/libvlc/interfaces/IMedia.java
+@@ -248,12 +248,15 @@ public interface IMedia extends IVLCObject<IMedia.Event> {
+      */
+     class SubtitleTrack extends Track {
+         public final String encoding;
++        /** The fourcc of the codec libVLC decodes it with, which fourcc, the container's own, often is not. */
++        public final int codecFourcc;
+ 
+         public SubtitleTrack(String codec, String originalCodec, int fourcc, int id, int profile,
+                              int level, int bitrate, String language, String description,
+-                             String encoding) {
++                             String encoding, int codecFourcc) {
+             super(Type.Text, codec, originalCodec, fourcc, id, profile, level, bitrate, language, description);
+             this.encoding = encoding;
++            this.codecFourcc = codecFourcc;
+         }
+     }
+ 
+-- 
+2.55.0
+

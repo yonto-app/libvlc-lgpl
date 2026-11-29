@@ -1,0 +1,320 @@
+From 54fd547dc3168c62b244b70ef932f91c367cd7af Mon Sep 17 00:00:00 2001
+Message-Id: <a491f696ed77dfb1e33610b1f1e5ce022fc42ae7.1796000000.git.336298264+yonto-app@users.noreply.github.com>
+From: yonto-app <336298264+yonto-app@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 07:27:22 +1300
+Subject: [PATCH] lib: video: convert the text of a player's subtitles through
+ a callback
+
+An app that reads subtitles in another form of their script, Simplified
+or Traditional Chinese say, can convert a subtitle file before handing it
+over, but never the text tracks of the stream itself, which libVLC decodes
+and draws. libvlc_video_set_subtitle_text_callback() has the player hand
+the app the text of every text subtitle before it is drawn: each segment
+the text renderer lays out, and the text of every event libass draws,
+outside its override tags.
+
+Message-Id: <a491f696ed77dfb1e33610b1f1e5ce022fc42ae7.1796000000.git.336298264+yonto-app@users.noreply.github.com>
+---
+ include/vlc/libvlc_media_player.h   | 31 ++++++++++++++
+ include/vlc_text_style.h            |  9 ++++
+ lib/libvlc.sym                      |  1 +
+ lib/media_player.c                  |  2 +
+ lib/video.c                         |  8 ++++
+ modules/codec/libass.c              | 65 +++++++++++++++++++++++++++--
+ src/libvlccore.sym                  |  1 +
+ src/misc/text_style.c               | 27 ++++++++++++
+ src/video_output/vout_subpictures.c | 37 ++++++++++++++--
+ 9 files changed, 174 insertions(+), 7 deletions(-)
+
+diff --git a/include/vlc/libvlc_media_player.h b/include/vlc/libvlc_media_player.h
+index b41780cd2a..994f5ccb9e 100644
+--- a/include/vlc/libvlc_media_player.h
++++ b/include/vlc/libvlc_media_player.h
+@@ -1377,4 +1377,35 @@ LIBVLC_API
+ void libvlc_video_set_sub_margin( libvlc_media_player_t *p_mi, int i_margin );
+ 
++/**
++ * Callback prototype converting the text of a subtitle before it is drawn.
++ *
++ * \param opaque the data given to libvlc_video_set_subtitle_text_callback()
++ * \param text the text, in UTF-8
++ * \param buffer where to write the converted text, in UTF-8, with no nul
++ * \param size the size of buffer, in bytes
++ * \return the length of the converted text, in bytes, which is written to
++ *         buffer only where it is less than size: otherwise the callback is
++ *         called again with a buffer that big
++ */
++typedef size_t (*libvlc_video_subtitle_text_cb)( void *opaque,
++                                                 const char *text,
++                                                 char *buffer, size_t size );
++
++/**
++ * Convert the text of every text subtitle the player draws through a
++ * callback, as libass draws it (outside its override tags) or as the text
++ * renderer lays it out. It is called on the threads that decode and draw the
++ * subtitles, so set it before playing and keep it until the player is
++ * released.
++ *
++ * \param p_mi the media player
++ * \param cb the callback, or NULL to draw the text as it is
++ * \param opaque the data the callback is called with
++ */
++LIBVLC_API
++void libvlc_video_set_subtitle_text_callback( libvlc_media_player_t *p_mi,
++                                              libvlc_video_subtitle_text_cb cb,
++                                              void *opaque );
++
+ /**
+  * Get current teletext page requested or 0 if it's disabled.
+diff --git a/include/vlc_text_style.h b/include/vlc_text_style.h
+index c24d76adcf..78e90dbe5f 100644
+--- a/include/vlc_text_style.h
++++ b/include/vlc_text_style.h
+@@ -211,4 +211,13 @@ VLC_API void text_segment_ChainDelete( text_segment_t * );
+ VLC_API text_segment_t * text_segment_Copy( text_segment_t * );
+ 
++/**
++ * The text of a subtitle as the subtitle text callback of the player that
++ * object is in converts it (libvlc_video_set_subtitle_text_callback), or NULL
++ * where the player has none.
++ *
++ * The result must be freed.
++ */
++VLC_API char * vlc_subtitle_text_Convert( vlc_object_t *, const char * );
++
+ static const struct {
+     const char *psz_name;
+diff --git a/lib/libvlc.sym b/lib/libvlc.sym
+index ff27148408..6f097c5931 100644
+--- a/lib/libvlc.sym
++++ b/lib/libvlc.sym
+@@ -291,4 +291,5 @@ libvlc_video_set_spu
+ libvlc_video_set_spu_delay
+ libvlc_video_set_sub_margin
++libvlc_video_set_subtitle_text_callback
+ libvlc_video_set_subtitle_file
+ libvlc_video_set_teletext
+diff --git a/lib/media_player.c b/lib/media_player.c
+index 906d4340af..152cceb297 100644
+--- a/lib/media_player.c
++++ b/lib/media_player.c
+@@ -740,4 +740,6 @@ libvlc_media_player_new( libvlc_instance_t *instance )
+     var_Create (mp, "sub-filter", VLC_VAR_STRING | VLC_VAR_DOINHERIT);
+     var_Create (mp, "sub-margin", VLC_VAR_INTEGER | VLC_VAR_DOINHERIT);
++    var_Create (mp, "sub-text-callback", VLC_VAR_ADDRESS);
++    var_Create (mp, "sub-text-opaque", VLC_VAR_ADDRESS);
+ 
+     var_Create (mp, "marq-marquee", VLC_VAR_STRING);
+diff --git a/lib/video.c b/lib/video.c
+index b9258311af..b0782d11fb 100644
+--- a/lib/video.c
++++ b/lib/video.c
+@@ -510,4 +510,12 @@ void libvlc_video_set_sub_margin( libvlc_media_player_t *p_mi, int i_margin )
+ }
+ 
++void libvlc_video_set_subtitle_text_callback( libvlc_media_player_t *p_mi,
++                                              libvlc_video_subtitle_text_cb cb,
++                                              void *opaque )
++{
++    var_SetAddress (p_mi, "sub-text-opaque", opaque);
++    var_SetAddress (p_mi, "sub-text-callback", (void *)cb);
++}
++
+ int libvlc_video_get_teletext( libvlc_media_player_t *p_mi )
+ {
+diff --git a/modules/codec/libass.c b/modules/codec/libass.c
+index 1da29174db..bd1709453d 100644
+--- a/modules/codec/libass.c
++++ b/modules/codec/libass.c
+@@ -41,4 +41,6 @@
+ #include <vlc_dialog.h>
+ #include <vlc_stream.h>
++#include <vlc_memstream.h>
++#include <vlc_text_style.h>
+ 
+ #include <ass/ass.h>
+@@ -356,4 +358,56 @@ static void Flush( decoder_t *p_dec )
+ }
+ 
++/* An event, "ReadOrder, Layer, Style, Name, MarginL, MarginR, MarginV,
++ * Effect, Text", with its text converted outside its override tags by the
++ * player's subtitle text callback, or NULL where the player has none. */
++static char *ConvertEvent( decoder_t *p_dec, const char *p_event, size_t i_event )
++{
++    if( var_InheritAddress( p_dec, "sub-text-callback" ) == NULL )
++        return NULL;
++
++    char *psz_event = strndup( p_event, i_event );
++    if( !psz_event )
++        return NULL;
++    const char *psz_text = psz_event;
++    for( int i = 0; i < 8 && psz_text; i++ )
++    {
++        psz_text = strchr( psz_text, ',' );
++        if( psz_text )
++            psz_text++;
++    }
++    if( !psz_text )
++        return psz_event;
++
++    struct vlc_memstream out;
++    vlc_memstream_open( &out );
++    vlc_memstream_write( &out, psz_event, psz_text - psz_event );
++    while( *psz_text )
++    {
++        size_t i_run = strcspn( psz_text, "{" );
++        if( i_run > 0 )
++        {
++            char *psz_run = strndup( psz_text, i_run );
++            char *psz_read = psz_run ? vlc_subtitle_text_Convert( VLC_OBJECT(p_dec), psz_run ) : NULL;
++            if( psz_read )
++                vlc_memstream_puts( &out, psz_read );
++            else
++                vlc_memstream_write( &out, psz_text, i_run );
++            free( psz_read );
++            free( psz_run );
++            psz_text += i_run;
++        }
++        if( *psz_text == '{' )
++        {
++            size_t i_tag = strcspn( psz_text, "}" );
++            if( psz_text[i_tag] == '}' )
++                i_tag++;
++            vlc_memstream_write( &out, psz_text, i_tag );
++            psz_text += i_tag;
++        }
++    }
++    free( psz_event );
++    return vlc_memstream_close( &out ) ? NULL : out.ptr;
++}
++
+ /****************************************************************************
+  * DecodeBlock:
+@@ -405,6 +459,8 @@ static int DecodeBlock( decoder_t *p_dec, block_t *p_block )
+     p_spu_sys->p_img = NULL;
+     p_spu_sys->p_dec_sys = p_sys;
+-    p_spu_sys->i_subs_len = p_block->i_buffer;
+-    p_spu_sys->p_subs_data = malloc( p_block->i_buffer );
++    char *psz_converted = ConvertEvent( p_dec, (const char *)p_block->p_buffer,
++                                        p_block->i_buffer );
++    p_spu_sys->i_subs_len = psz_converted ? strlen( psz_converted ) : p_block->i_buffer;
++    p_spu_sys->p_subs_data = psz_converted ? psz_converted : malloc( p_block->i_buffer );
+     p_spu_sys->i_pts = p_block->i_pts;
+     if( !p_spu_sys->p_subs_data )
+@@ -414,6 +470,7 @@ static int DecodeBlock( decoder_t *p_dec, block_t *p_block )
+         return VLCDEC_SUCCESS;
+     }
+-    memcpy( p_spu_sys->p_subs_data, p_block->p_buffer,
+-            p_block->i_buffer );
++    if( !psz_converted )
++        memcpy( p_spu_sys->p_subs_data, p_block->p_buffer,
++                p_block->i_buffer );
+ 
+     p_spu->i_start = p_block->i_pts;
+diff --git a/src/libvlccore.sym b/src/libvlccore.sym
+index d2960bef6f..d694226908 100644
+--- a/src/libvlccore.sym
++++ b/src/libvlccore.sym
+@@ -436,4 +436,5 @@ text_segment_Delete
+ text_segment_ChainDelete
+ text_segment_Copy
++vlc_subtitle_text_Convert
+ vlc_tls_ClientCreate
+ vlc_tls_ServerCreate
+diff --git a/src/misc/text_style.c b/src/misc/text_style.c
+index 961b19a9ab..2b2a2dc0ca 100644
+--- a/src/misc/text_style.c
++++ b/src/misc/text_style.c
+@@ -294,2 +294,29 @@ unsigned int vlc_html_color( const char *psz_value, bool* ok )
+     return color;
+ }
++
++typedef size_t (*subtitle_text_cb)( void *, const char *, char *, size_t );
++
++char *vlc_subtitle_text_Convert( vlc_object_t *p_obj, const char *psz_text )
++{
++    subtitle_text_cb cb =
++        (subtitle_text_cb)var_InheritAddress( p_obj, "sub-text-callback" );
++    if( cb == NULL )
++        return NULL;
++    void *opaque = var_InheritAddress( p_obj, "sub-text-opaque" );
++
++    size_t i_size = strlen( psz_text ) + 1;
++    for( ;; )
++    {
++        char *psz_out = malloc( i_size );
++        if( unlikely( psz_out == NULL ) )
++            return NULL;
++        size_t i_length = cb( opaque, psz_text, psz_out, i_size );
++        if( i_length < i_size )
++        {
++            psz_out[i_length] = '\0';
++            return psz_out;
++        }
++        free( psz_out );
++        i_size = i_length + 1;
++    }
++}
+diff --git a/src/video_output/vout_subpictures.c b/src/video_output/vout_subpictures.c
+index 68dde84113..f4991f0257 100644
+--- a/src/video_output/vout_subpictures.c
++++ b/src/video_output/vout_subpictures.c
+@@ -245,8 +245,28 @@ static filter_t *SpuRenderCreateAndLoadScale(vlc_object_t *object,
+ }
+ 
++/* A copy of the text of a subtitle, each segment as the player's subtitle
++ * text callback converts it, or NULL where the player has none. */
++static text_segment_t *SpuConvertText(spu_t *spu, text_segment_t *segments)
++{
++    if (var_InheritAddress(spu, "sub-text-callback") == NULL)
++        return NULL;
++
++    text_segment_t *copy = text_segment_Copy(segments);
++    for (text_segment_t *segment = copy; segment; segment = segment->p_next) {
++        if (!segment->psz_text)
++            continue;
++        char *text = vlc_subtitle_text_Convert(VLC_OBJECT(spu), segment->psz_text);
++        if (text) {
++            free(segment->psz_text);
++            segment->psz_text = text;
++        }
++    }
++    return copy;
++}
++
+ static void SpuRenderText(spu_t *spu, bool *rerender_text,
+                           subpicture_region_t *region,
+                           const vlc_fourcc_t *chroma_list,
+-                          vlc_tick_t elapsed_time)
++                          vlc_tick_t elapsed_time, bool subtitle)
+ {
+     filter_t *text = spu->p->text;
+@@ -279,6 +299,17 @@ static void SpuRenderText(spu_t *spu, bool *rerender_text,
+     var_SetBool(text, "text-rerender", false);
+ 
+-    if ( region->p_text )
++    if ( region->p_text ) {
++        /* The region keeps its text as written, since text that is rendered
++         * again (karaoke) is converted again. */
++        text_segment_t *written = region->p_text;
++        text_segment_t *converted = subtitle ? SpuConvertText(spu, written) : NULL;
++        if (converted)
++            region->p_text = converted;
+         text->pf_render(text, region, region, chroma_list);
++        if (converted) {
++            region->p_text = written;
++            text_segment_ChainDelete(converted);
++        }
++    }
+     *rerender_text = var_GetBool(text, "text-rerender");
+ }
+@@ -690,5 +721,5 @@ static void SpuRenderRegion(spu_t *spu,
+         SpuRenderText(spu, &restore_text, region,
+                       chroma_list,
+-                      render_date - subpic->i_start);
++                      render_date - subpic->i_start, subpic->b_subtitle);
+ 
+         /* Check if the rendering has failed ... */
+-- 
+2.55.0
+

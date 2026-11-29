@@ -112,7 +112,7 @@ check_ffmpeg() {
 
 # Stops where libVLC $1 lacks a call the patches add.
 check_libvlc() {
-  for call in libvlc_video_set_sub_margin libvlc_video_set_access_unit_callbacks; do
+  for call in libvlc_video_set_sub_margin libvlc_video_set_subtitle_text_callback libvlc_video_set_access_unit_callbacks; do
     strings -a "$1" | grep -q -x "$call" || { echo "$(basename "$1") has no $call" >&2; exit 1; }
   done
 }

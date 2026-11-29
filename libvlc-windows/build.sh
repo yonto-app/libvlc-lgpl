@@ -5,7 +5,8 @@
 # decoder, a decoder made while paused told of the pause, deinterlace without Yadif, whose code is FFmpeg's GPL filter,
 # a subtitle file given an ES id no other track holds, which 3.0.22-rc1-2 was built before, and
 # `libvlc_video_set_sub_margin`, which lifts the subtitles of a player already playing, so the app keeps them above its
-# controls, and 3.0.22-rc1-5 added), and ../vlc/desktop/'s, which this and Linux's do (the plugins cache trusted by a
+# controls, and 3.0.22-rc1-5 added, and `libvlc_video_set_subtitle_text_callback`, which hands the app the text of every
+# text subtitle to read in the Chinese characters the viewer chose, and 3.0.22-rc1-6 added), and ../vlc/desktop/'s, which this and Linux's do (the plugins cache trusted by a
 # plugin's size alone, since an MSIX installs every file with the time it was installed, the format callback offered a picture's visible size, not
 # the one its decoder pads it to, which 3.0.22-rc1-2 was built before, and each video access unit told to the app with
 # the one each picture came from, which 3.0.22-rc1-4 added for Dolby Vision profile 5,
@@ -28,7 +29,7 @@
 set -eu
 
 VLC_HASH=c9dde25a62c4612d71250c4eb845154e0ea9e13e
-VERSION=3.0.22-rc1-5
+VERSION=3.0.22-rc1-6
 IMAGE=registry.videolan.org/vlc-debian-win64:20221023193231
 TRIPLET=x86_64-w64-mingw32
 

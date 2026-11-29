@@ -10,12 +10,13 @@ Since 3.6.5-4 it has a third, Android's alone (`libvlc/vlc/0300-…patch`, which
 Since 3.6.5-5 it has a fourth: a track VLC numbers itself (a subtitle file added beside the video) skips an id a reader already gave another track, so a WMV, whose reader numbers its own tracks from 1, no longer gives its subtitle file the audio's id, which made picking the subtitle pick the audio and draw nothing (`vlc/0202-…patch`). The VLCKit below has it since 3.7.3-6.
 Since 3.6.5-6 nothing GPL is in it, as in the VLCKit below since 3.7.3-5: 3.6.5-5 and before held Yadif, Lua, Real RTSP, libzvbi and the Dolby Surround decoder, which VideoLAN's LGPL contrib option does not leave out. Lua, Real RTSP and libzvbi are off (teletext falls back to VLC's own telx), deinterlace is built without Yadif (`vlc/0203-…patch`), and every plugin made from a GPL source file, which `vlc/gpl.sh` lists, joins libvlcjni's module blacklist, so it is never linked (`libvlc/libvlcjni/0501-…patch`, a change to libvlcjni's build).
 3.6.5-6 also has `libvlc_video_set_sub_margin`, which sets the subtitles' distance from the foot of the picture on a player already playing, so an app can keep them above its controls (`vlc/0204-…patch`), and its Java binding, `MediaPlayer.setSubtitleMargin` (`libvlc/libvlcjni/0500-…patch`).
-`libvlc/build.sh` fails when the result holds a GPL string or a GPL plugin's symbol, libVLC itself is built from a GPL source, it has no AVS+ or TrueHD decoder, no AudioTrack fix or no subtitle margin, or a patch in `vlc/`, `libvlc/vlc/` or `libvlc/libvlcjni/` was not applied.
+Since 3.6.5-7 it has `libvlc_video_set_subtitle_text_callback`, which hands an app the text of every text subtitle before it is drawn, each segment the text renderer lays out and each libass event's text outside its override tags, so it can read them in another script, Simplified or Traditional Chinese (`vlc/0205-…patch`), its Java binding, `MediaPlayer.setSubtitleTextConverter` (`libvlc/libvlcjni/0503-…patch`), and a subtitle track's codec fourcc, `SubtitleTrack.codecFourcc`, which tells a text track from one drawn as pictures (`libvlc/libvlcjni/0502-…patch`).
+`libvlc/build.sh` fails when the result holds a GPL string or a GPL plugin's symbol, libVLC itself is built from a GPL source, it has no AVS+ or TrueHD decoder, no AudioTrack fix, no subtitle margin or no subtitle text callback, or a patch in `vlc/`, `libvlc/vlc/` or `libvlc/libvlcjni/` was not applied.
 
 | | |
 | --- | --- |
-| Artifact | `app.yonto.vendor:libvlc-lgpl:3.6.5-6` (AAR; arm64-v8a and armeabi-v7a); 3.6.5-5, which holds GPL code and has no subtitle margin, 3.6.5-4, without the fourth change, 3.6.5-3, without the third, 3.6.5-2, without the second, and 3.6.5-1, without any, stay beside it |
-| SHA-256 | `6cc06205758dd671d58bd9b871d502d046bb201f54cbd69c7e8db9b8bee49430` |
+| Artifact | `app.yonto.vendor:libvlc-lgpl:3.6.5-7` (AAR; arm64-v8a and armeabi-v7a); 3.6.5-6, without the subtitle text callback, 3.6.5-5, which holds GPL code and has no subtitle margin, 3.6.5-4, without the fourth change, 3.6.5-3, without the third, 3.6.5-2, without the second, and 3.6.5-1, without any, stay beside it |
+| SHA-256 | `21947b80a2dd423f05ac7da5257dd19810ba20448923721283bb732f9d7ddd1a` |
 | Licence | LGPL-2.1-or-later (`COPYING.LGPL-2.1`) |
 | Source | https://code.videolan.org/videolan/vlc-android (tag `libvlc-3.6.5`), https://code.videolan.org/videolan/libvlcjni (branch `libvlcjni-3.x`, commit `965e8648717076654f463ae64ee1d008d7ff282d`, with `libvlc/libvlcjni/`'s patches), and the VLC commit `c9dde25a62c4612d71250c4eb845154e0ea9e13e` that commit fetches, with `vlc/`'s and `libvlc/vlc/`'s patches |
 | Recipe | `libvlc/build.sh`, which needs the Android SDK, NDK 28 and NDK 21, JDK 17 and the tools its header lists; it is the exact script that makes the AAR |
@@ -43,13 +44,14 @@ This is VLCKit 3.7.3 built from VideoLAN's own sources as VideoLAN configures it
 - Since 3.7.3-5, nothing GPL is in it: Real RTSP and libzvbi are off (teletext falls back to VLC's own decoder), deinterlace is built without Yadif (`../vlc/0203-…patch`), and every plugin made from a GPL source file, which `../vlc/gpl.sh` lists, is deleted before linking (`buildMobileVLCKit.patch`). 3.7.3-5 also has `../vlc/0202-…patch` (a subtitle file gets an id no other track holds), which 3.7.3-4 was built before. 3.7.3-5 was built but never released; 3.7.3-6 replaces it.
 - Since 3.7.3-6, `libvlc_video_set_sub_margin` sets the subtitles' distance from the foot of the picture on a player already playing, so an app can keep them above its controls (`../vlc/0204-…patch`).
 - Since 3.7.3-7, libVLC is configured without `pipe2`, which the Xcode 27 SDKs declare for macOS, iOS and tvOS 27 alone: every earlier build called it through a NULL pointer on its first network read, on macOS 15 and, by its deployment target, older. `build.sh` now also fails when any slice of a framework weak-links a libSystem function but the Mac's `getentropy`.
+- Since 3.7.3-8, `libvlc_video_set_subtitle_text_callback` hands an app the text of every text subtitle before it is drawn, so it can read them in another script (`../vlc/0205-…patch`), and `build.sh` fails when the call is missing.
 
 Like VideoLAN's, it is built with `--disable-gpl`, and `build.sh` fails when the result holds no libbluray, no AVS+ decoder, no TrueHD decoder, a GPL string or a GPL plugin's symbol, a weak libSystem import, or when libVLC itself is built from a GPL source.
 
 | | |
 | --- | --- |
-| Artifacts | `MobileVLCKit-3.7.3-7.tar.xz` (iOS: arm64, and arm64 and x86_64 for the simulator), `TVVLCKit-3.7.3-7.tar.xz` (tvOS: arm64, and arm64 and x86_64 for the simulator) and `VLCKit-3.7.3-7.tar.xz` (the Mac: arm64 and x86_64), on this repository's release `vlckit-3.7.3-7` (earlier versions stay on their own releases) |
-| SHA-256 | `9008b856e20a0d06457e978ee5a34ea0785ec30576cb782eddff58dae7992f7c` (MobileVLCKit), `41d67b6fd739037935b707cd31c7cd5bcaa6753ba9b6f6f675d45eaf788b8464` (TVVLCKit), `e65139b4cf0d1f8a840ad099fd075a52e1a668f836040d3fe463c4171875b50b` (VLCKit) |
+| Artifacts | `MobileVLCKit-3.7.3-8.tar.xz` (iOS: arm64, and arm64 and x86_64 for the simulator), `TVVLCKit-3.7.3-8.tar.xz` (tvOS: arm64, and arm64 and x86_64 for the simulator) and `VLCKit-3.7.3-8.tar.xz` (the Mac: arm64 and x86_64), on this repository's release `vlckit-3.7.3-8` (earlier versions stay on their own releases) |
+| SHA-256 | `df1870db75a57b07cd3ddd49c8f997346983cde2744e9a4e6b313bfce3cdeaec` (MobileVLCKit), `a644d021d446b4c570e3bb0ddd1c6fedb5d3317c135878460f6849bc9edc678f` (TVVLCKit), `6be9140c47f2ed82a248bbc4a89ae62a18714d0aef0dbf77e6788e0325d4596d` (VLCKit) |
 | Licence | LGPL-2.1-or-later (`COPYING.LGPL-2.1`) |
 | Source | https://code.videolan.org/videolan/VLCKit (tag `3.7.3`), and the VLC commit and patches that tag's `buildMobileVLCKit.sh` fetches and applies, with `vlckit/vlc/`'s and `vlc/`'s (not `vlc/desktop/`'s) |
 | Recipe | `vlckit/build.sh`, which needs macOS with Xcode and the tools its header lists; it is the exact script that makes the archives |
@@ -65,14 +67,15 @@ It has the two changes in `vlc/` that the Android build has (FFmpeg's AVS+ decod
 Since 3.0.22-rc1-3 it also has the Android build's third, `vlc/0202-…patch` (a subtitle file given an id no other track holds), and a fifth of its own, which the Linux build has too: `vlc/desktop/0402-…patch` has `vmem` offer its format callback a picture's visible size rather than the size its decoder pads it to, so a picture drawn from memory keeps its shape.
 Since 3.0.22-rc1-4 it has a sixth, which the Linux build has too: `vlc/desktop/0403-…patch` adds `libvlc_video_set_access_unit_callbacks()`, which tells a `vmem` caller of each video access unit as avcodec is given it and of the access unit each picture was decoded from, so Yonto Player can apply a Dolby Vision profile 5 picture's own RPU, which FFmpeg 4.4 drops.
 Since 3.0.22-rc1-5 it has a seventh, which the Linux build has since 3.0.22-rc1-3: `vlc/0204-…patch` (`libvlc_video_set_sub_margin`, VLCKit 3.7.3-6's and Android 3.6.5-6's), which sets the subtitles' distance from the foot of the picture on a player already playing, so an app can keep them above its controls.
+Since 3.0.22-rc1-6 it has an eighth, which the Linux build has since 3.0.22-rc1-4: `vlc/0205-…patch` (`libvlc_video_set_subtitle_text_callback`, VLCKit 3.7.3-8's and Android 3.6.5-7's), which hands an app the text of every text subtitle before it is drawn, so it can read them in another script.
 `libvlc-windows/build.sh` fails when a GPL or LGPLv3 contrib is in the result, a patch was not applied, or libVLC lacks a call its patches add.
 
 | | |
 | --- | --- |
-| Artifact | `libvlc-windows-x64-3.0.22-rc1-5.zip` (`libvlc.dll`, `libvlccore.dll`, `plugins/`, `sdk/` with the headers and import libraries, and `vlc-cache-gen.exe`), on this repository's release `libvlc-windows-3.0.22-rc1-5` (earlier versions stay on their own releases) |
-| SHA-256 | `2ab9b808a483f267bf2bd990a7296c68507476ed2a92d2ef7b1a946d3d9384fc` |
+| Artifact | `libvlc-windows-x64-3.0.22-rc1-6.zip` (`libvlc.dll`, `libvlccore.dll`, `plugins/`, `sdk/` with the headers and import libraries, and `vlc-cache-gen.exe`), on this repository's release `libvlc-windows-3.0.22-rc1-6` (earlier versions stay on their own releases) |
+| SHA-256 | `be47156dd40b778af7de4e525474619a5b98fa5bdba68b6663c9abb402c9f1db` |
 | Licence | LGPL-2.1-or-later (`COPYING.LGPL-2.1`) |
-| Source | https://code.videolan.org/videolan/vlc (branch `3.0.x`, commit `c9dde25a62c4612d71250c4eb845154e0ea9e13e`), with `vlc/`'s 0200 to 0204 and `vlc/desktop/`'s 0401, 0402 and 0403 |
+| Source | https://code.videolan.org/videolan/vlc (branch `3.0.x`, commit `c9dde25a62c4612d71250c4eb845154e0ea9e13e`), with `vlc/`'s 0200 to 0205 and `vlc/desktop/`'s 0401, 0402 and 0403 |
 | Recipe | `libvlc-windows/build.sh`, which needs Docker able to run linux/amd64 images; it is the exact script that makes the zip |
 
 Yonto Player carries the libraries as the DLLs `libvlc.dll` and `libvlccore.dll` and the plugins beside them, not linked into its own code.
@@ -84,14 +87,14 @@ This is libVLC 3.0.22-rc1 for Linux x64, from the same VLC commit with the same 
 What belongs to the viewer's system stays the system's and is not in it: X11 and xcb, OpenGL, fontconfig and FreeType, ALSA and PulseAudio, D-Bus, VA-API and VDPAU.
 The codecs, demuxers and libass are VLC's contribs, linked into the plugins.
 libva, libvdpau and xcb's smaller libraries have to match the viewer's system, but FFmpeg and the X11 video output are linked to them, so a copy of each from Debian 11 is in `fallback/` (MIT), which Yonto Player loads only where the system has none.
-It has the Windows build's changes, `vlc/desktop/0402-…patch` (VLC's `vmem` offers its format callback a picture's visible size rather than the one its decoder pads it to, which otherwise scaled the picture out of its shape), since 3.0.22-rc1-2 `vlc/desktop/0403-…patch` (each video access unit told to the app with the one each picture came from), and since 3.0.22-rc1-3 `vlc/0204-…patch` (`libvlc_video_set_sub_margin`) among them.
+It has the Windows build's changes, `vlc/desktop/0402-…patch` (VLC's `vmem` offers its format callback a picture's visible size rather than the one its decoder pads it to, which otherwise scaled the picture out of its shape), since 3.0.22-rc1-2 `vlc/desktop/0403-…patch` (each video access unit told to the app with the one each picture came from), since 3.0.22-rc1-3 `vlc/0204-…patch` (`libvlc_video_set_sub_margin`), and since 3.0.22-rc1-4 `vlc/0205-…patch` (`libvlc_video_set_subtitle_text_callback`) among them.
 What both desktop scripts share (VLC's sources and patches, the contribs, and the scan that leaves out every plugin built from a GPL source) is `vlc/build-common.sh`, whose scan is `vlc/gpl.sh`, which the VLCKit build sources too.
 `libvlc-linux/build.sh` fails when a GPL or LGPLv3 contrib is in the result, a patch was not applied, a plugin holds GPL code, FFmpeg is not LGPL-2.1 or has no AVS+ decoder, libVLC lacks a call its patches add, a symbol needs a glibc newer than 2.31, or a plugin needs a library that is neither in it nor every desktop's.
 
 | | |
 | --- | --- |
-| Artifact | `libvlc-linux-x64-3.0.22-rc1-3.tar.gz` (`libvlc.so.5`, `libvlccore.so.9`, `vlc/plugins/` with its `plugins.dat`, `vlc/` with the plugins' shared helpers, `fallback/` and `COPYING.LIB`), on this repository's release `libvlc-linux-3.0.22-rc1-3` (earlier versions stay on their own releases) |
-| SHA-256 | `6de9ab46821674b30a0e5fb5e209f72abb6802a10fd0d012aaeef4147626886d` |
+| Artifact | `libvlc-linux-x64-3.0.22-rc1-4.tar.gz` (`libvlc.so.5`, `libvlccore.so.9`, `vlc/plugins/` with its `plugins.dat`, `vlc/` with the plugins' shared helpers, `fallback/` and `COPYING.LIB`), on this repository's release `libvlc-linux-3.0.22-rc1-4` (earlier versions stay on their own releases) |
+| SHA-256 | `8665bb20114e6a247fef0830d44a788a475d72563e05deae72512e542615d606` |
 | Licence | LGPL-2.1-or-later (`COPYING.LGPL-2.1`); the `fallback/` libraries are libva's and libvdpau's MIT and X.Org's MIT |
 | Source | https://code.videolan.org/videolan/vlc (branch `3.0.x`, commit `c9dde25a62c4612d71250c4eb845154e0ea9e13e`), with `vlc/`'s and `vlc/desktop/`'s patches; Debian 11's libva, libvdpau, libxcb and libXfixes for `fallback/` |
 | Recipe | `libvlc-linux/build.sh` and its `Dockerfile`, which need Docker able to run linux/amd64 images; it is the exact script that makes the archive |

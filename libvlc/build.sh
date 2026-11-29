@@ -4,10 +4,12 @@
 # (docs/design/2026-10-04-files-and-network-libraries.md), plus ../vlc/'s patches, which every libVLC build applies
 # (FFmpeg's AVS+ decoder, a decoder made while paused told of the pause, a subtitle file given an ES id no other track
 # holds, without which one beside a WMV could never be selected, deinterlace without Yadif, whose code is FFmpeg's GPL
-# filter, and `libvlc_video_set_sub_margin`, which lifts the subtitles of a player already playing), vlc/'s, which only
+# filter, `libvlc_video_set_sub_margin`, which lifts the subtitles of a player already playing, and
+# `libvlc_video_set_subtitle_text_callback`, which hands the app the text of every text subtitle to convert), vlc/'s, which only
 # this one does (VideoLAN's fix that keeps a refused DynamicsProcessing from silencing the AudioTrack, until libvlcjni's
-# VLC carries it), and libvlcjni/'s, which change libvlcjni itself: `MediaPlayer.setSubtitleMargin`, the Java binding of
-# that call, and a build with nothing GPL in it, with Lua, Real RTSP and libzvbi off (teletext falls back to VLC's own
+# VLC carries it), and libvlcjni/'s, which change libvlcjni itself: `MediaPlayer.setSubtitleMargin` and
+# `MediaPlayer.setSubtitleTextConverter`, the Java bindings of those calls, a subtitle track's codec fourcc
+# (`SubtitleTrack.codecFourcc`), which says whether its text is converted, and a build with nothing GPL in it, with Lua, Real RTSP and libzvbi off (teletext falls back to VLC's own
 # telx) and every plugin made from a GPL source (../vlc/gpl.sh) deleted before they are linked. 3.6.5-5 and before hold
 # Yadif, Lua, Real RTSP, libzvbi and the Dolby Surround decoder (yonto-app/yonto-player#3249).
 # Writes a Maven repository holding the AAR: -Pyonto.libvlcRepo=<it> tries it, and what is kept at yonto-app/libvlc-lgpl
@@ -25,7 +27,7 @@ set -eu
 VLC_ANDROID_TAG=libvlc-3.6.5
 LIBVLCJNI_BRANCH=libvlcjni-3.x
 LIBVLCJNI_HASH=965e8648717076654f463ae64ee1d008d7ff282d
-VERSION=3.6.5-6
+VERSION=3.6.5-7
 : "${ANDROID_SDK:?set ANDROID_SDK}"
 : "${NDK_ARM64:?set NDK_ARM64 to NDK 28}"
 : "${NDK_ARMV7:?set NDK_ARMV7 to NDK 21}"
@@ -128,6 +130,11 @@ for target in arm64-v8a:aarch64-linux-android armeabi-v7a:arm-linux-androideabi;
   if ! "$nm" -D "$library" | grep -q ' T libvlc_video_set_sub_margin$' ||
       ! "$nm" -D "$work/libvlcjni/libvlc/jni/libs/$abi/libvlcjni.so" | grep -q ' T Java_org_videolan_libvlc_MediaPlayer_nativeSetSubtitleMargin$'; then
     echo "$abi libVLC cannot set the subtitle margin" >&2
+    exit 1
+  fi
+  if ! "$nm" -D "$library" | grep -q ' T libvlc_video_set_subtitle_text_callback$' ||
+      ! "$nm" -D "$work/libvlcjni/libvlc/jni/libs/$abi/libvlcjni.so" | grep -q ' T Java_org_videolan_libvlc_MediaPlayer_nativeSetSubtitleTextConverter$'; then
+    echo "$abi libVLC cannot convert the text of its subtitles" >&2
     exit 1
   fi
   if ! strings -a "$library" | grep -q 'Enhanced field coded P picture'; then
