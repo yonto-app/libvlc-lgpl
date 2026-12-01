@@ -6,7 +6,8 @@
 # a subtitle file given an ES id no other track holds, which 3.0.22-rc1-2 was built before, and
 # `libvlc_video_set_sub_margin`, which lifts the subtitles of a player already playing, so the app keeps them above its
 # controls, and 3.0.22-rc1-5 added, and `libvlc_video_set_subtitle_text_callback`, which hands the app the text of every
-# text subtitle to read in the Chinese characters the viewer chose, and 3.0.22-rc1-6 added), and ../vlc/desktop/'s, which this and Linux's do (the plugins cache trusted by a
+# text subtitle to read in the Chinese characters the viewer chose, and 3.0.22-rc1-6 added, and Matroska's seek reading
+# the subtitle line running at the seek point, which no build here holds yet), and ../vlc/desktop/'s, which this and Linux's do (the plugins cache trusted by a
 # plugin's size alone, since an MSIX installs every file with the time it was installed, the format callback offered a picture's visible size, not
 # the one its decoder pads it to, which 3.0.22-rc1-2 was built before, and each video access unit told to the app with
 # the one each picture came from, which 3.0.22-rc1-4 added for Dolby Vision profile 5,

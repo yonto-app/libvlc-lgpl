@@ -5,7 +5,8 @@
 # (FFmpeg's AVS+ decoder, a decoder made while paused told of the pause, a subtitle file given an ES id no other track
 # holds, without which one beside a WMV could never be selected, deinterlace without Yadif, whose code is FFmpeg's GPL
 # filter, `libvlc_video_set_sub_margin`, which lifts the subtitles of a player already playing, and
-# `libvlc_video_set_subtitle_text_callback`, which hands the app the text of every text subtitle to convert), vlc/'s, which only
+# `libvlc_video_set_subtitle_text_callback`, which hands the app the text of every text subtitle to convert, and Matroska's
+# seek reading the subtitle line running at the seek point, which no build here holds yet), vlc/'s, which only
 # this one does (VideoLAN's fix that keeps a refused DynamicsProcessing from silencing the AudioTrack, until libvlcjni's
 # VLC carries it), and libvlcjni/'s, which change libvlcjni itself: `MediaPlayer.setSubtitleMargin` and
 # `MediaPlayer.setSubtitleTextConverter`, the Java bindings of those calls, a subtitle track's codec fourcc

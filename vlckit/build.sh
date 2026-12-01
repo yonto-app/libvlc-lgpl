@@ -10,7 +10,8 @@
 # libVLC builds apply (FFmpeg's AVS+ decoder, a decoder made while paused told of the pause, a subtitle file given an
 # ES id no other track holds, deinterlace without Yadif, which is GPL, `libvlc_video_set_sub_margin`, which lifts the
 # subtitles of a player already playing, so the apps keep them above their controls, and
-# `libvlc_video_set_subtitle_text_callback`, which hands the apps the text of every text subtitle to convert).
+# `libvlc_video_set_subtitle_text_callback`, which hands the apps the text of every text subtitle to convert, and Matroska's
+# seek reading the subtitle line running at the seek point, from 3.7.3-9).
 # Nothing GPL is in it: buildMobileVLCKit.patch turns Real RTSP and libzvbi off (teletext falls back to VLC's own telx)
 # and deletes every plugin made from a GPL source (../vlc/gpl.sh) before they are linked.
 # Writes one tar.xz per platform; what yonto-app/libvlc-lgpl's releases keep (which fetch-vlckit.sh pins) are copies.
@@ -22,7 +23,7 @@
 set -eu
 
 VLCKIT_TAG=3.7.3
-VERSION=3.7.3-8
+VERSION=3.7.3-9
 
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "${1:-build/vlckit}" "${VLCKIT_WORK:-build/vlckit-src}"

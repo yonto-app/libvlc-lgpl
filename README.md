@@ -45,13 +45,14 @@ This is VLCKit 3.7.3 built from VideoLAN's own sources as VideoLAN configures it
 - Since 3.7.3-6, `libvlc_video_set_sub_margin` sets the subtitles' distance from the foot of the picture on a player already playing, so an app can keep them above its controls (`../vlc/0204-…patch`).
 - Since 3.7.3-7, libVLC is configured without `pipe2`, which the Xcode 27 SDKs declare for macOS, iOS and tvOS 27 alone: every earlier build called it through a NULL pointer on its first network read, on macOS 15 and, by its deployment target, older. `build.sh` now also fails when any slice of a framework weak-links a libSystem function but the Mac's `getentropy`.
 - Since 3.7.3-8, `libvlc_video_set_subtitle_text_callback` hands an app the text of every text subtitle before it is drawn, so it can read them in another script (`../vlc/0205-…patch`), and `build.sh` fails when the call is missing.
+- Since 3.7.3-9, a Matroska seek shows the subtitle line running at the seek point: a subtitle block is read from where it starts, often before the keyframe the seek lands on, so the line waited for the next one; a precise seek now looks through the ten seconds before the seek point for a selected subtitle track's line that runs past it and starts reading there (`../vlc/0206-…patch`). The libVLC builds above and below take it from their next build.
 
 Like VideoLAN's, it is built with `--disable-gpl`, and `build.sh` fails when the result holds no libbluray, no AVS+ decoder, no TrueHD decoder, a GPL string or a GPL plugin's symbol, a weak libSystem import, or when libVLC itself is built from a GPL source.
 
 | | |
 | --- | --- |
-| Artifacts | `MobileVLCKit-3.7.3-8.tar.xz` (iOS: arm64, and arm64 and x86_64 for the simulator), `TVVLCKit-3.7.3-8.tar.xz` (tvOS: arm64, and arm64 and x86_64 for the simulator) and `VLCKit-3.7.3-8.tar.xz` (the Mac: arm64 and x86_64), on this repository's release `vlckit-3.7.3-8` (earlier versions stay on their own releases) |
-| SHA-256 | `df1870db75a57b07cd3ddd49c8f997346983cde2744e9a4e6b313bfce3cdeaec` (MobileVLCKit), `a644d021d446b4c570e3bb0ddd1c6fedb5d3317c135878460f6849bc9edc678f` (TVVLCKit), `6be9140c47f2ed82a248bbc4a89ae62a18714d0aef0dbf77e6788e0325d4596d` (VLCKit) |
+| Artifacts | `MobileVLCKit-3.7.3-9.tar.xz` (iOS: arm64, and arm64 and x86_64 for the simulator), `TVVLCKit-3.7.3-9.tar.xz` (tvOS: arm64, and arm64 and x86_64 for the simulator) and `VLCKit-3.7.3-9.tar.xz` (the Mac: arm64 and x86_64), on this repository's release `vlckit-3.7.3-9` (earlier versions stay on their own releases) |
+| SHA-256 | `ff0717dc74b2b6dc46694a2a145884d625acb3236bb7fd819a8dee83e315d4a9` (MobileVLCKit), `82d02ab1f6e25acff38be297671825914f58db53f99f39d0e1b0d959f688cf91` (TVVLCKit), `9f1976d25e0977a66e2e618e582be02d6f62b504954fa8c4c7c5775dd11c234b` (VLCKit) |
 | Licence | LGPL-2.1-or-later (`COPYING.LGPL-2.1`) |
 | Source | https://code.videolan.org/videolan/VLCKit (tag `3.7.3`), and the VLC commit and patches that tag's `buildMobileVLCKit.sh` fetches and applies, with `vlckit/vlc/`'s and `vlc/`'s (not `vlc/desktop/`'s) |
 | Recipe | `vlckit/build.sh`, which needs macOS with Xcode and the tools its header lists; it is the exact script that makes the archives |
