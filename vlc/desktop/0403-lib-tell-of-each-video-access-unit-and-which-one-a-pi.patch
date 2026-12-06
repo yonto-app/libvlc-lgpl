@@ -10,6 +10,8 @@ and FFmpeg 4.4 drops that NAL. libvlc_video_set_access_unit_callbacks()
 lets a vmem caller see each access unit in decoding order, as avcodec is
 given it, and, as each picture is locked, the date of the access unit it
 was decoded from, which a picture now keeps through the vout's copies.
+
+Message-Id: <b721b0909822d214e428dc445c4b24a46b0a8fdf.access-unit.336298264+yonto-app@users.noreply.github.com>
 ---
  include/vlc/libvlc_media_player.h | 40 +++++++++++++++++++++++++++++++
  include/vlc_picture.h             |  1 +

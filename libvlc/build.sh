@@ -13,6 +13,8 @@
 # (`SubtitleTrack.codecFourcc`), which says whether its text is converted, and a build with nothing GPL in it, with Lua, Real RTSP and libzvbi off (teletext falls back to VLC's own
 # telx) and every plugin made from a GPL source (../vlc/gpl.sh) deleted before they are linked. 3.6.5-5 and before hold
 # Yadif, Lua, Real RTSP, libzvbi and the Dolby Surround decoder (yonto-app/yonto-player#3249).
+# 3.6.5-8 adds ../vlc/desktop/0403, `libvlc_video_set_access_unit_callbacks`, which tells the app of each video access unit
+# for the Dolby Vision profile 5 software route.
 # Writes a Maven repository holding the AAR: -Pyonto.libvlcRepo=<it> tries it, and what is kept at yonto-app/libvlc-lgpl
 # (which settings.gradle.kts pins) is a copy of it.
 #
@@ -28,7 +30,7 @@ set -eu
 VLC_ANDROID_TAG=libvlc-3.6.5
 LIBVLCJNI_BRANCH=libvlcjni-3.x
 LIBVLCJNI_HASH=965e8648717076654f463ae64ee1d008d7ff282d
-VERSION=3.6.5-7
+VERSION=3.6.5-8
 : "${ANDROID_SDK:?set ANDROID_SDK}"
 : "${NDK_ARM64:?set NDK_ARM64 to NDK 28}"
 : "${NDK_ARMV7:?set NDK_ARMV7 to NDK 21}"
@@ -47,7 +49,7 @@ if [ ! -d libvlcjni ]; then
   git -C libvlcjni.partial reset --hard "$LIBVLCJNI_HASH"
   git -C libvlcjni.partial -c user.name=yonto-app -c user.email=336298264+yonto-app@users.noreply.github.com \
     am --message-id "$here"/libvlcjni/*.patch
-  cp "$here"/../vlc/*.patch "$here"/vlc/*.patch libvlcjni.partial/libvlc/patches/
+  cp "$here"/../vlc/*.patch "$here"/../vlc/desktop/0403-*.patch "$here"/vlc/*.patch libvlcjni.partial/libvlc/patches/
   mv libvlcjni.partial libvlcjni
 fi
 
@@ -81,7 +83,7 @@ check_patches() {
 # VLC is cloned by the first build, so it is checked only once it is there.
 check_all_patches() {
   check_patches "$work/libvlcjni" "$here"/libvlcjni/*.patch
-  [ ! -d "$work/libvlcjni/vlc" ] || check_patches "$work/libvlcjni/vlc" "$here"/../vlc/*.patch "$here"/vlc/*.patch
+  [ ! -d "$work/libvlcjni/vlc" ] || check_patches "$work/libvlcjni/vlc" "$here"/../vlc/*.patch "$here"/../vlc/desktop/0403-*.patch "$here"/vlc/*.patch
 }
 
 compile() {
@@ -136,6 +138,10 @@ for target in arm64-v8a:aarch64-linux-android armeabi-v7a:arm-linux-androideabi;
   if ! "$nm" -D "$library" | grep -q ' T libvlc_video_set_subtitle_text_callback$' ||
       ! "$nm" -D "$work/libvlcjni/libvlc/jni/libs/$abi/libvlcjni.so" | grep -q ' T Java_org_videolan_libvlc_MediaPlayer_nativeSetSubtitleTextConverter$'; then
     echo "$abi libVLC cannot convert the text of its subtitles" >&2
+    exit 1
+  fi
+  if ! "$nm" -D "$library" | grep -q ' T libvlc_video_set_access_unit_callbacks$'; then
+    echo "$abi libVLC cannot tell of each video access unit" >&2
     exit 1
   fi
   if ! strings -a "$library" | grep -q 'Enhanced field coded P picture'; then
