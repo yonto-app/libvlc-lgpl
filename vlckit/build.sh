@@ -12,6 +12,9 @@
 # subtitles of a player already playing, so the apps keep them above their controls, and
 # `libvlc_video_set_subtitle_text_callback`, which hands the apps the text of every text subtitle to convert, and Matroska's
 # seek reading the subtitle line running at the seek point, from 3.7.3-9).
+# From 3.7.3-10 it applies ../vlc/desktop/0403 too, `libvlc_video_set_access_unit_callbacks`, and vlc/0404 has VideoToolbox,
+# which decodes VLCKit's HEVC, tell of each access unit and date its pictures by it, so a Dolby Vision profile 5 picture is
+# matched to its RPU (docs/plans/2026-12-10-dolby-vision-5-converted-on-apple.md).
 # Nothing GPL is in it: buildMobileVLCKit.patch turns Real RTSP and libzvbi off (teletext falls back to VLC's own telx)
 # and deletes every plugin made from a GPL source (../vlc/gpl.sh) before they are linked.
 # Writes one tar.xz per platform; what yonto-app/libvlc-lgpl's releases keep (which fetch-vlckit.sh pins) are copies.
@@ -23,7 +26,7 @@
 set -eu
 
 VLCKIT_TAG=3.7.3
-VERSION=3.7.3-9
+VERSION=3.7.3-10
 
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "${1:-build/vlckit}" "${VLCKIT_WORK:-build/vlckit-src}"
@@ -35,7 +38,7 @@ cd "$work"
 cd VLCKit
 git checkout -q -- buildMobileVLCKit.sh
 git apply "$here/buildMobileVLCKit.patch"
-cp "$here"/vlc/*.patch "$here"/../vlc/*.patch libvlc/patches/
+cp "$here"/vlc/*.patch "$here"/../vlc/*.patch "$here"/../vlc/desktop/0403-*.patch libvlc/patches/
 
 # Homebrew's autoconf adds -std=gnu23, which the K&R C in some contribs does not compile under.
 export ac_cv_prog_cc_c23=no
