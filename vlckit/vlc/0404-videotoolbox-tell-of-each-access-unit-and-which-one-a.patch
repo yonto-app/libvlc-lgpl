@@ -7,68 +7,76 @@ Message-Id: <7a1c3e9b5d0f4a2e8c6b1d3f5a7c9e0b2d4f6a8c.videotoolbox-access-unit.3
 
 The access-unit callbacks (libvlc_video_set_access_unit_callbacks) are
 told only by avcodec, but VLCKit decodes HEVC with VideoToolbox. Each
-block is told as it goes to the session, dated as the frame is, and the
-picture made from that frame keeps the date, so a Dolby Vision profile 5
-picture can be matched to its RPU on Apple too. A flush is told as a
-null access unit, as avcodec tells it.
+block is told as it goes to the session, and the frame carries that
+date through the session to the picture made from it, whatever its own
+pts, so a Dolby Vision profile 5 picture can be matched to its RPU on
+Apple too. A flush is told as a null access unit, as avcodec tells it.
 
 Message-Id: <7a1c3e9b5d0f4a2e8c6b1d3f5a7c9e0b2d4f6a8c.videotoolbox-access-unit.336298264+yonto-app@users.noreply.github.com>
 ---
- modules/codec/videotoolbox.m | 13 +++++++++++++
- 1 file changed, 13 insertions(+)
+ modules/codec/videotoolbox.m | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
 
 diff --git a/modules/codec/videotoolbox.m b/modules/codec/videotoolbox.m
 --- a/modules/codec/videotoolbox.m
 +++ b/modules/codec/videotoolbox.m
-@@ -149,6 +149,10 @@
+@@ -127,6 +127,7 @@
+ struct frame_info_t
  {
+     picture_t *p_picture;
++    vlc_tick_t i_access_unit_date; /* as told to vmem-access-unit */
+     int i_poc;
+     int i_foc;
+     bool b_forced;
+@@ -150,6 +151,10 @@
      CMVideoCodecType            codec;
      struct                      hxxx_helper hh;
-+
+ 
 +    /* Told of each access unit, from LibVLC (vmem-access-unit) */
 +    void (*access_unit)(void *, int64_t, const void *, size_t);
 +    void *access_unit_data;
- 
++
      /* Codec specific callbacks */
      bool                        (*pf_codec_init)(decoder_t *);
-@@ -1413,6 +1417,9 @@
-     p_sys->b_vt_need_keyframe = false;
+     void                        (*pf_codec_clean)(decoder_t *);
+@@ -1414,6 +1419,9 @@
  
      vlc_mutex_init(&p_sys->lock);
-+
+ 
 +    p_sys->access_unit = var_InheritAddress(p_dec, "vmem-access-unit");
 +    p_sys->access_unit_data = var_InheritAddress(p_dec, "vmem-data");
- 
++
      p_dec->pf_decode = DecodeBlock;
      p_dec->pf_flush  = RequestFlush;
-@@ -1821,6 +1828,9 @@
+ 
+@@ -1820,6 +1828,9 @@
+ static void RequestFlush(decoder_t *p_dec)
  {
      decoder_sys_t *p_sys = p_dec->p_sys;
- 
++
 +    if (p_sys->access_unit != NULL)
 +        p_sys->access_unit(p_sys->access_unit_data, VLC_TICK_INVALID, NULL, 0);
-+
+ 
      vlc_mutex_lock(&p_sys->lock);
      p_sys->b_vt_flush = true;
-     vlc_mutex_unlock(&p_sys->lock);
-@@ -2011,6 +2021,12 @@
+@@ -2011,6 +2022,12 @@
          free(p_info);
          goto skip;
      }
 +
++    /* The frame carries its access unit's date back, whatever its own pts */
++    p_info->i_access_unit_date = p_block->i_pts != VLC_TICK_INVALID ? p_block->i_pts : p_block->i_dts;
 +    if (p_sys->access_unit != NULL)
-+        /* Dated as VTSampleBufferCreate dates the frame, which the picture keeps */
-+        p_sys->access_unit(p_sys->access_unit_data,
-+                           p_block->i_pts != VLC_TICK_INVALID ? p_block->i_pts : p_block->i_dts,
++        p_sys->access_unit(p_sys->access_unit_data, p_info->i_access_unit_date,
 +                           p_block->p_buffer, p_block->i_buffer);
  
      CMSampleBufferRef sampleBuffer =
          VTSampleBufferCreate(p_dec, p_sys->videoFormatDescription, p_block);
-@@ -2255,6 +2271,7 @@
+@@ -2255,6 +2272,7 @@
          p_info->p_picture = p_pic;
  
          p_pic->date = pts.value;
-+        p_pic->access_unit_date = pts.value;
++        p_pic->access_unit_date = p_info->i_access_unit_date;
          p_pic->b_force = p_info->b_forced;
          p_pic->b_progressive = p_info->b_progressive;
          if(!p_pic->b_progressive)
