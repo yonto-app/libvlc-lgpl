@@ -58,7 +58,7 @@ Like VideoLAN's, it is built with `--disable-gpl`, and `build.sh` fails when the
 | SHA-256 | `1beb00c7b2a1813c6047528110d82779c63900eed0a86b200f8dd916a56521ed` (MobileVLCKit), `be33481eb0a43c959da052517cc463bda043ffda7a96e02fc1d9eaed8181f708` (TVVLCKit), `f0da5c4ffa339ea09ebd3fa78429726b68c6dcf5c247b3a19252b82662991fe9` (VLCKit) |
 | Licence | LGPL-2.1-or-later (`COPYING.LGPL-2.1`) |
 | Source | https://code.videolan.org/videolan/VLCKit (tag `3.7.3`), and the VLC commit and patches that tag's `buildMobileVLCKit.sh` fetches and applies, with `vlckit/vlc/`'s, `vlc/`'s and, since 3.7.3-10, `vlc/desktop/0403-…patch` (not the rest of `vlc/desktop/`) |
-| Recipe | `vlckit/build.sh`, which needs macOS with Xcode and the tools its header lists; it is the exact script that makes the archives. Run again over its own sources it changes the patches alone, keeping the contribs and fetching nothing; `--clean` starts from nothing |
+| Recipe | `vlckit/build.sh`, which needs macOS with Xcode and the tools its header lists; it is the exact script that makes the archives. Run again over its own sources it changes the patches alone, keeping the contribs and fetching nothing; `--clean`, a new VLCKit tag or a change to a patch that changes a contrib starts from nothing |
 
 Yonto Player embeds the framework as a dynamic framework, not linked into its own code, so anyone may replace it with a build of their own from the recipe above.
 
