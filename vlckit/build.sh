@@ -24,8 +24,9 @@
 #                                       both under the folder it is run from
 #
 # A build over sources already there resets VLC to the commit VLCKit pins, applies the patches again and builds on the
-# contribs already built, fetching nothing; only --clean, or a VLCKit tag other than the one they were fetched for,
-# starts from nothing. It says which it does.
+# contribs already built, fetching nothing. It starts from nothing with --clean, for a VLCKit tag other than the one the
+# sources were fetched for, and when the patches that change a contrib differ from the last build's, since a contrib
+# already built is never built again for a change to its rules. It says which it does and why.
 #
 # Needs macOS with Xcode and Homebrew's autoconf automake libtool pkg-config cmake meson ninja nasm gettext ragel.
 set -eu
@@ -45,15 +46,26 @@ out="$(cd "${1:-build/vlckit}" && pwd)"
 work="$(cd "${VLCKIT_WORK:-build/vlckit-src}" && pwd)"
 cd "$work"
 
-[ -d VLCKit ] && [ "$(git -C VLCKit describe --tags --exact-match 2>/dev/null)" != "$VLCKIT_TAG" ] && clean=true
+ours="$here/vlc/*.patch $here/../vlc/*.patch $here/../vlc/desktop/0403-*.patch"
+# shellcheck disable=SC2086
+contribs="$(grep -l '^+++ b/contrib/' $ours | xargs cat | shasum -a 256 | cut -d' ' -f1)"
+why=
 if $clean; then
+  why="--clean"
+elif [ -d VLCKit ] && [ "$(git -C VLCKit describe --tags --exact-match 2>/dev/null)" != "$VLCKIT_TAG" ]; then
+  why="the sources are another VLCKit tag's"
+elif [ -d VLCKit/libvlc/vlc ] && [ "$(cat .contrib-patches 2>/dev/null)" != "$contribs" ]; then
+  why="the patches that change a contrib changed"
+fi
+if [ -n "$why" ]; then
   rm -rf VLCKit
 fi
 if [ -d VLCKit/libvlc/vlc ]; then
   echo "build.sh: patches only: VLC reset to VLCKit $VLCKIT_TAG's commit, the patches applied again, the contribs built before kept"
 else
-  echo "build.sh: from nothing: VLCKit $VLCKIT_TAG and VLC fetched, every contrib built"
+  echo "build.sh: from nothing (${why:-no sources yet}): VLCKit $VLCKIT_TAG and VLC fetched, every contrib built"
 fi
+echo "$contribs" > .contrib-patches
 [ -d VLCKit ] || git clone --depth 1 --branch "$VLCKIT_TAG" https://code.videolan.org/videolan/VLCKit.git
 cd VLCKit
 git checkout -q -- buildMobileVLCKit.sh
@@ -61,7 +73,8 @@ git apply "$here/buildMobileVLCKit.patch"
 # VLCKit's own patches and ours as they are now, so one taken out of tools/ is not applied from the last build.
 git checkout -q -- libvlc/patches
 git clean -q -f -- libvlc/patches
-cp "$here"/vlc/*.patch "$here"/../vlc/*.patch "$here"/../vlc/desktop/0403-*.patch libvlc/patches/
+# shellcheck disable=SC2086
+cp $ours libvlc/patches/
 network=
 if [ -d libvlc/vlc ]; then
   # buildMobileVLCKit.sh's own reset fetches VLC first, which fails whenever VideoLAN's server does; -n skips it.
