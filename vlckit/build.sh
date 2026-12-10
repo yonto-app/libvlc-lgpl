@@ -19,11 +19,22 @@
 # and deletes every plugin made from a GPL source (../vlc/gpl.sh) before they are linked.
 # Writes one tar.xz per platform; what yonto-app/libvlc-lgpl's releases keep (which fetch-vlckit.sh pins) are copies.
 #
-#   tools/vlckit/build.sh [outdir]      outdir defaults to build/vlckit, and the sources go in build/vlckit-src,
+#   tools/vlckit/build.sh [--clean] [outdir]
+#                                       outdir defaults to build/vlckit, and the sources go in build/vlckit-src,
 #                                       both under the folder it is run from
+#
+# A build over sources already there resets VLC to the commit VLCKit pins, applies the patches again and builds on the
+# contribs already built, fetching nothing; only --clean, or a VLCKit tag other than the one they were fetched for,
+# starts from nothing. It says which it does.
 #
 # Needs macOS with Xcode and Homebrew's autoconf automake libtool pkg-config cmake meson ninja nasm gettext ragel.
 set -eu
+
+clean=false
+if [ "${1:-}" = --clean ]; then
+  clean=true
+  shift
+fi
 
 VLCKIT_TAG=3.7.3
 VERSION=3.7.3-10
@@ -34,11 +45,30 @@ out="$(cd "${1:-build/vlckit}" && pwd)"
 work="$(cd "${VLCKIT_WORK:-build/vlckit-src}" && pwd)"
 cd "$work"
 
+[ -d VLCKit ] && [ "$(git -C VLCKit describe --tags --exact-match 2>/dev/null)" != "$VLCKIT_TAG" ] && clean=true
+if $clean; then
+  rm -rf VLCKit
+fi
+if [ -d VLCKit/libvlc/vlc ]; then
+  echo "build.sh: patches only: VLC reset to VLCKit $VLCKIT_TAG's commit, the patches applied again, the contribs built before kept"
+else
+  echo "build.sh: from nothing: VLCKit $VLCKIT_TAG and VLC fetched, every contrib built"
+fi
 [ -d VLCKit ] || git clone --depth 1 --branch "$VLCKIT_TAG" https://code.videolan.org/videolan/VLCKit.git
 cd VLCKit
 git checkout -q -- buildMobileVLCKit.sh
 git apply "$here/buildMobileVLCKit.patch"
+# VLCKit's own patches and ours as they are now, so one taken out of tools/ is not applied from the last build.
+git checkout -q -- libvlc/patches
+git clean -q -f -- libvlc/patches
 cp "$here"/vlc/*.patch "$here"/../vlc/*.patch "$here"/../vlc/desktop/0403-*.patch libvlc/patches/
+network=
+if [ -d libvlc/vlc ]; then
+  # buildMobileVLCKit.sh's own reset fetches VLC first, which fails whenever VideoLAN's server does; -n skips it.
+  pinned="$(sed -n 's/^TESTEDHASH="\([0-9a-f]*\)".*/\1/p' buildMobileVLCKit.sh)"
+  (cd libvlc/vlc && { git am --abort 2>/dev/null || true; } && git reset -q --hard "$pinned" && git am -q --message-id ../patches/*.patch)
+  network=-n
+fi
 
 # Homebrew's autoconf adds -std=gnu23, which the K&R C in some contribs does not compile under.
 export ac_cv_prog_cc_c23=no
@@ -46,9 +76,9 @@ export ac_cv_prog_cc_c23=no
 # weak import that is NULL on an older system, macOS 15's among them (yonto-app/yonto-player#3798).
 export ac_cv_func_pipe2=no
 export GPL_SH="$here/../vlc/gpl.sh"
-./buildMobileVLCKit.sh -f
-./buildMobileVLCKit.sh -t -f
-./buildMobileVLCKit.sh -x
+./buildMobileVLCKit.sh -f $network
+./buildMobileVLCKit.sh -t -f $network
+./buildMobileVLCKit.sh -x $network
 
 . "$GPL_SH"
 core="$(gpl_core_sources "$work/VLCKit/libvlc/vlc")"
