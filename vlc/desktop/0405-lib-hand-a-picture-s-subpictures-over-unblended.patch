@@ -1,0 +1,221 @@
+From 164bccfe4293a4ce5aeebf104f8a85de0ebf1c37 Mon Sep 17 00:00:00 2001
+From: yonto-app <336298264+yonto-app@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 20:40:22 +1300
+Subject: [PATCH] lib: hand a picture's subpictures over unblended
+Message-Id: <f081d28800c4989f0060b7ec7d1c5f06c6c73afd.subpicture.336298264+yonto-app@users.noreply.github.com>
+
+A vmem caller that converts a picture's colours itself, as one drawing
+a Dolby Vision profile 5 picture does, converted the subtitles blended
+into it too, so a white subtitle came out tinted.
+libvlc_video_set_subpicture_callback() has vmem declare RGBA subpicture
+chromas, so the vout renders the subtitles and OSD as regions instead
+of blending them, and hands the caller each picture's regions between
+its lock and its display, for it to draw over the picture.
+
+Message-Id: <f081d28800c4989f0060b7ec7d1c5f06c6c73afd.subpicture.336298264+yonto-app@users.noreply.github.com>
+---
+ include/vlc/libvlc_media_player.h | 43 +++++++++++++++++++++++++
+ lib/libvlc.sym                    |  1 +
+ lib/media_player.c                |  7 +++++
+ modules/video_output/vmem.c       | 52 +++++++++++++++++++++++++++++--
+ 4 files changed, 101 insertions(+), 2 deletions(-)
+
+diff --git a/include/vlc/libvlc_media_player.h b/include/vlc/libvlc_media_player.h
+index 6899829039..fdc8777f42 100644
+--- a/include/vlc/libvlc_media_player.h
++++ b/include/vlc/libvlc_media_player.h
+@@ -496,6 +496,49 @@ void libvlc_video_set_access_unit_callbacks( libvlc_media_player_t *mp,
+                                              libvlc_video_access_unit_cb access_unit,
+                                              libvlc_video_picture_date_cb picture_date );
+ 
++/**
++ * A subtitle or OSD region of a picture, unblended.
++ */
++typedef struct libvlc_video_subpicture_region_t
++{
++    int x, y;              /**< its top left, in the picture's visible area */
++    unsigned width;        /**< in pixels */
++    unsigned height;       /**< in pixels */
++    unsigned pitch;        /**< bytes a row */
++    unsigned alpha;        /**< 0 to 255, to apply over the pixels' own */
++    const void *pixels;    /**< RGBA, 8 bits each, not premultiplied */
++} libvlc_video_subpicture_region_t;
++
++/**
++ * Callback prototype handing over the subtitles and OSD of a picture, between
++ * its lock and its display, rather than blending them into it.
++ *
++ * \param opaque private pointer as passed to libvlc_video_set_callbacks() [IN]
++ * \param picture the picture identifier the lock callback returned [IN]
++ * \param regions the regions, bottom first, valid during the call only [IN]
++ * \param count how many, 0 when the picture has none [IN]
++ * \param width the width of the area the regions are placed in [IN]
++ * \param height its height [IN]
++ */
++typedef void (*libvlc_video_subpicture_cb)(void *opaque, void *picture,
++                                           const libvlc_video_subpicture_region_t *regions,
++                                           unsigned count,
++                                           unsigned width, unsigned height);
++
++/**
++ * Hand the subtitles and OSD of each picture over unblended, for a caller
++ * that converts the picture's colours itself and draws them over it. This
++ * only works in combination with libvlc_video_set_callbacks(), and must be
++ * set before the video output starts.
++ *
++ * \param mp the media player
++ * \param subpicture callback handing over a picture's regions (or NULL to
++ *                   blend them into the picture, as by default)
++ */
++LIBVLC_API
++void libvlc_video_set_subpicture_callback( libvlc_media_player_t *mp,
++                                           libvlc_video_subpicture_cb subpicture );
++
+ /**
+  * Set the NSView handler where the media player should render its video output.
+  *
+diff --git a/lib/libvlc.sym b/lib/libvlc.sym
+index 082acca43d..103ceca1cb 100644
+--- a/lib/libvlc.sym
++++ b/lib/libvlc.sym
+@@ -284,6 +284,7 @@ libvlc_video_set_scale
+ libvlc_video_set_spu
+ libvlc_video_set_spu_delay
+ libvlc_video_set_sub_margin
++libvlc_video_set_subpicture_callback
+ libvlc_video_set_subtitle_text_callback
+ libvlc_video_set_subtitle_file
+ libvlc_video_set_teletext
+diff --git a/lib/media_player.c b/lib/media_player.c
+index 049fdf8b43..6454c18296 100644
+--- a/lib/media_player.c
++++ b/lib/media_player.c
+@@ -633,6 +633,7 @@ libvlc_media_player_new( libvlc_instance_t *instance )
+     var_Create (mp, "vmem-cleanup", VLC_VAR_ADDRESS);
+     var_Create (mp, "vmem-access-unit", VLC_VAR_ADDRESS);
+     var_Create (mp, "vmem-picture-date", VLC_VAR_ADDRESS);
++    var_Create (mp, "vmem-subpicture", VLC_VAR_ADDRESS);
+     var_Create (mp, "vmem-chroma", VLC_VAR_STRING | VLC_VAR_DOINHERIT);
+     var_Create (mp, "vmem-width", VLC_VAR_INTEGER | VLC_VAR_DOINHERIT);
+     var_Create (mp, "vmem-height", VLC_VAR_INTEGER | VLC_VAR_DOINHERIT);
+@@ -1128,6 +1129,12 @@ void libvlc_video_set_access_unit_callbacks( libvlc_media_player_t *mp,
+     var_SetAddress( mp, "vmem-picture-date", picture_date );
+ }
+ 
++void libvlc_video_set_subpicture_callback( libvlc_media_player_t *mp,
++                                           libvlc_video_subpicture_cb subpicture )
++{
++    var_SetAddress( mp, "vmem-subpicture", subpicture );
++}
++
+ void libvlc_video_set_format_callbacks( libvlc_media_player_t *mp,
+                                         libvlc_video_format_cb setup,
+                                         libvlc_video_cleanup_cb cleanup )
+diff --git a/modules/video_output/vmem.c b/modules/video_output/vmem.c
+index 3b69198d67..d34624b979 100644
+--- a/modules/video_output/vmem.c
++++ b/modules/video_output/vmem.c
+@@ -86,6 +86,12 @@ struct picture_sys_t {
+ };
+ 
+ /* NOTE: the callback prototypes must match those of LibVLC */
++struct vmem_region {
++    int x, y;
++    unsigned width, height, pitch, alpha;
++    const void *pixels;
++};
++
+ struct vout_display_sys_t {
+     picture_pool_t *pool;
+ 
+@@ -96,6 +102,8 @@ struct vout_display_sys_t {
+     void (*display)(void *sys, void *id);
+     void (*cleanup)(void *sys);
+     void (*picture_date)(void *sys, void *id, int64_t date);
++    void (*subpicture)(void *sys, void *id, const struct vmem_region *regions,
++                       unsigned count, unsigned width, unsigned height);
+ 
+     unsigned pitches[PICTURE_PLANE_MAX];
+     unsigned lines[PICTURE_PLANE_MAX];
+@@ -134,6 +142,7 @@ static int Open(vlc_object_t *object)
+     sys->display = var_InheritAddress(vd, "vmem-display");
+     sys->cleanup = var_InheritAddress(vd, "vmem-cleanup");
+     sys->picture_date = var_InheritAddress(vd, "vmem-picture-date");
++    sys->subpicture = var_InheritAddress(vd, "vmem-subpicture");
+     sys->opaque = var_InheritAddress(vd, "vmem-data");
+     sys->pool = NULL;
+ 
+@@ -221,6 +230,11 @@ static int Open(vlc_object_t *object)
+     vd->prepare = Prepare;
+     vd->display = Display;
+     vd->control = Control;
++    if (sys->subpicture != NULL) {
++        /* The caller draws them over the picture, which it may convert. */
++        static const vlc_fourcc_t subpicture_chromas[] = { VLC_CODEC_RGBA, 0 };
++        vd->info.subpicture_chromas = subpicture_chromas;
++    }
+ 
+     /* */
+     vout_display_SendEventDisplaySize(vd, fmt.i_width, fmt.i_height);
+@@ -249,6 +263,38 @@ static picture_pool_t *Pool(vout_display_t *vd, unsigned count)
+     return sys->pool;
+ }
+ 
++static void HandOver(vout_display_sys_t *sys, const subpicture_t *subpic)
++{
++    unsigned count = 0;
++    if (subpic != NULL)
++        for (const subpicture_region_t *r = subpic->p_region; r != NULL; r = r->p_next)
++            count++;
++
++    struct vmem_region *regions = count ? vlc_alloc(count, sizeof(*regions)) : NULL;
++    if (count && unlikely(regions == NULL))
++        count = 0;
++
++    unsigned i = 0;
++    for (const subpicture_region_t *r = subpic ? subpic->p_region : NULL;
++         r != NULL && i < count; r = r->p_next) {
++        const plane_t *plane = &r->p_picture->p[0];
++        regions[i++] = (struct vmem_region) {
++            .x = r->i_x,
++            .y = r->i_y,
++            .width = r->fmt.i_visible_width,
++            .height = r->fmt.i_visible_height,
++            .pitch = plane->i_pitch,
++            .alpha = subpic->i_alpha * r->i_alpha / 255,
++            .pixels = plane->p_pixels + r->fmt.i_y_offset * plane->i_pitch
++                                      + r->fmt.i_x_offset * plane->i_pixel_pitch,
++        };
++    }
++    sys->subpicture(sys->opaque, sys->pic_opaque, regions, count,
++                    subpic ? subpic->i_original_picture_width : 0,
++                    subpic ? subpic->i_original_picture_height : 0);
++    free(regions);
++}
++
+ static void Prepare(vout_display_t *vd, picture_t *pic, subpicture_t *subpic)
+ {
+     vout_display_sys_t *sys = vd->sys;
+@@ -274,7 +320,8 @@ static void Prepare(vout_display_t *vd, picture_t *pic, subpicture_t *subpic)
+     if (sys->unlock != NULL)
+         sys->unlock(sys->opaque, sys->pic_opaque, planes);
+ 
+-    (void) subpic;
++    if (sys->subpicture != NULL)
++        HandOver(sys, subpic);
+ }
+ 
+ static void Display(vout_display_t *vd, picture_t *pic, subpicture_t *subpic)
+@@ -285,7 +332,8 @@ static void Display(vout_display_t *vd, picture_t *pic, subpicture_t *subpic)
+         sys->display(sys->opaque, sys->pic_opaque);
+ 
+     picture_Release(pic);
+-    VLC_UNUSED(subpic);
++    if (subpic != NULL)
++        subpicture_Delete(subpic);
+ }
+ 
+ static int Control(vout_display_t *vd, int query, va_list args)
+-- 
+2.55.0
+

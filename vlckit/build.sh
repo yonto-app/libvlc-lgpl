@@ -14,7 +14,9 @@
 # seek reading the subtitle line running at the seek point, from 3.7.3-9).
 # From 3.7.3-10 it applies ../vlc/desktop/0403 too, `libvlc_video_set_access_unit_callbacks`, and vlc/0404 has VideoToolbox,
 # which decodes VLCKit's HEVC, tell of each access unit and date its pictures by it, so a Dolby Vision profile 5 picture is
-# matched to its RPU (docs/plans/2026-12-10-dolby-vision-5-converted-on-apple.md).
+# matched to its RPU (docs/plans/2026-12-10-dolby-vision-5-converted-on-apple.md); from 3.7.3-11 ../vlc/desktop/0405 too,
+# `libvlc_video_set_subpicture_callback`, which hands over a profile 5 picture's subtitles unblended, for the app to draw
+# over the picture it converts.
 # Nothing GPL is in it: buildMobileVLCKit.patch turns Real RTSP and libzvbi off (teletext falls back to VLC's own telx)
 # and deletes every plugin made from a GPL source (../vlc/gpl.sh) before they are linked.
 # Writes one tar.xz per platform; what yonto-app/libvlc-lgpl's releases keep (which fetch-vlckit.sh pins) are copies.
@@ -38,7 +40,7 @@ if [ "${1:-}" = --clean ]; then
 fi
 
 VLCKIT_TAG=3.7.3
-VERSION=3.7.3-10
+VERSION=3.7.3-11
 
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "${1:-build/vlckit}" "${VLCKIT_WORK:-build/vlckit-src}"
@@ -46,7 +48,7 @@ out="$(cd "${1:-build/vlckit}" && pwd)"
 work="$(cd "${VLCKIT_WORK:-build/vlckit-src}" && pwd)"
 cd "$work"
 
-ours="$here/vlc/*.patch $here/../vlc/*.patch $here/../vlc/desktop/0403-*.patch"
+ours="$here/vlc/*.patch $here/../vlc/*.patch $here/../vlc/desktop/0403-*.patch $here/../vlc/desktop/0405-*.patch"
 # shellcheck disable=SC2086
 contribs="$(grep -l '^+++ b/contrib/' $ours | xargs cat | shasum -a 256 | cut -d' ' -f1)"
 why=
