@@ -12,7 +12,7 @@
 # subtitles of a player already playing, so the apps keep them above their controls, and
 # `libvlc_video_set_subtitle_text_callback`, which hands the apps the text of every text subtitle to convert, and Matroska's
 # seek reading the subtitle line running at the seek point, from 3.7.3-9).
-# From 3.7.3-10 it applies ../vlc/desktop/0402 (vmem given the visible size) and 0403 too, `libvlc_video_set_access_unit_callbacks`, and vlc/0404 has VideoToolbox,
+# From 3.7.3-10 it applies ../vlc/desktop/0403 too, `libvlc_video_set_access_unit_callbacks`, and vlc/0404 has VideoToolbox,
 # which decodes VLCKit's HEVC, tell of each access unit and date its pictures by it, so a Dolby Vision profile 5 picture is
 # matched to its RPU (docs/plans/2026-12-10-dolby-vision-5-converted-on-apple.md).
 # Nothing GPL is in it: buildMobileVLCKit.patch turns Real RTSP and libzvbi off (teletext falls back to VLC's own telx)
@@ -38,7 +38,7 @@ cd "$work"
 cd VLCKit
 git checkout -q -- buildMobileVLCKit.sh
 git apply "$here/buildMobileVLCKit.patch"
-cp "$here"/vlc/*.patch "$here"/../vlc/*.patch "$here"/../vlc/desktop/0402-*.patch "$here"/../vlc/desktop/0403-*.patch libvlc/patches/
+cp "$here"/vlc/*.patch "$here"/../vlc/*.patch "$here"/../vlc/desktop/0403-*.patch libvlc/patches/
 
 # Homebrew's autoconf adds -std=gnu23, which the K&R C in some contribs does not compile under.
 export ac_cv_prog_cc_c23=no
@@ -63,6 +63,7 @@ check() {
   strings -a "$binary" | grep -q 'Enhanced field coded P picture' || { echo "$binary has no AVS+ decoder" >&2; exit 1; }
   strings -a "$binary" | grep -q 'MLP only supports up to 2 substreams' || { echo "$binary has no TrueHD decoder" >&2; exit 1; }
   nm "$binary" | grep -q ' T _libvlc_video_set_subtitle_text_callback$' || { echo "$binary cannot convert the text of its subtitles" >&2; exit 1; }
+  nm "$binary" | grep -q ' T _libvlc_video_set_access_unit_callbacks$' || { echo "$binary tells of no access units" >&2; exit 1; }
   if strings -a "$binary" | grep -q -E 'x264 advanced options|DVDOpen' ||
       nm -a "$binary" | grep -q -E 'RenderYadif|vbi_decoder_new|vlc_entry__(audio_filter_channel_mixer_(dolby|mono)|control_dummy|misc_rtsp|video_filter_rotate)$'; then
     echo "$binary holds GPL code" >&2
