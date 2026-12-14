@@ -16,7 +16,8 @@
 # which decodes VLCKit's HEVC, tell of each access unit and date its pictures by it, so a Dolby Vision profile 5 picture is
 # matched to its RPU (docs/plans/2026-12-10-dolby-vision-5-converted-on-apple.md); from 3.7.3-11 ../vlc/desktop/0405 too,
 # `libvlc_video_set_subpicture_callback`, which hands over a profile 5 picture's subtitles unblended, for the app to draw
-# over the picture it converts.
+# over the picture it converts; from 3.7.3-12 ../vlc/0207, the dialogue audio filter and `libvlc_media_player_set_dialogue`,
+# Voice boost and Night mode.
 # Nothing GPL is in it: buildMobileVLCKit.patch turns Real RTSP and libzvbi off (teletext falls back to VLC's own telx)
 # and deletes every plugin made from a GPL source (../vlc/gpl.sh) before they are linked.
 # Writes one tar.xz per platform; what yonto-app/libvlc-lgpl's releases keep (which fetch-vlckit.sh pins) are copies.
@@ -40,7 +41,7 @@ if [ "${1:-}" = --clean ]; then
 fi
 
 VLCKIT_TAG=3.7.3
-VERSION=3.7.3-11
+VERSION=3.7.3-12
 
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "${1:-build/vlckit}" "${VLCKIT_WORK:-build/vlckit-src}"
@@ -109,6 +110,8 @@ check() {
   strings -a "$binary" | grep -q 'MLP only supports up to 2 substreams' || { echo "$binary has no TrueHD decoder" >&2; exit 1; }
   nm "$binary" | grep -q ' T _libvlc_video_set_subtitle_text_callback$' || { echo "$binary cannot convert the text of its subtitles" >&2; exit 1; }
   nm "$binary" | grep -q ' T _libvlc_video_set_access_unit_callbacks$' || { echo "$binary tells of no access units" >&2; exit 1; }
+  nm "$binary" | grep -q ' T _libvlc_media_player_set_dialogue$' && strings -a "$binary" | grep -q 'Voice boost and night mode' ||
+    { echo "$binary has no Voice boost and Night mode" >&2; exit 1; }
   if strings -a "$binary" | grep -q -E 'x264 advanced options|DVDOpen' ||
       nm -a "$binary" | grep -q -E 'RenderYadif|vbi_decoder_new|vlc_entry__(audio_filter_channel_mixer_(dolby|mono)|control_dummy|misc_rtsp|video_filter_rotate)$'; then
     echo "$binary holds GPL code" >&2

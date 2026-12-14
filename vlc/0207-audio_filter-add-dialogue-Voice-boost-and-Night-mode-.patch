@@ -1,0 +1,737 @@
+From 02ada6bfd7c5fb047e757cdafa04aff9cfc2ff50 Mon Sep 17 00:00:00 2001
+Message-Id: <248bd8d71a2246ee8b0ca04e228846f7f6f8dae0.1797284144.git.336298264+yonto-app@users.noreply.github.com>
+From: yonto-app <336298264+yonto-app@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 10:35:44 +1300
+Subject: [PATCH] audio_filter: add dialogue, Voice boost and Night mode, set
+ from libvlc
+
+A filter run on the track's own channels, before the remix to the output's: Voice boost raises the centre channel against the others, or, on a track without one, the speech band where the two front channels agree, which is the middle of the picture; Night mode is a compressor on all channels with a limit after it, holding the result under full scale. A change to either while it plays is glided to over 50 ms, with no restart.
+
+libvlc_media_player_set_dialogue sets them on a player, putting the filter in its audio filters while either is on and taking it out when both are off, so off is the sound as before. libvlc_media_player_set_equalizer wrote the list whole, which would take the filter out, so both now change only their own entry and keep the rest.
+
+Message-Id: <248bd8d71a2246ee8b0ca04e228846f7f6f8dae0.1797284144.git.336298264+yonto-app@users.noreply.github.com>
+---
+ include/vlc/libvlc_media_player.h   |  19 ++
+ lib/libvlc.sym                      |   1 +
+ lib/media_player.c                  |  84 ++++++++-
+ modules/MODULES_LIST                |   1 +
+ modules/audio_filter/Makefile.am    |   4 +
+ modules/audio_filter/dialogue.c     | 169 ++++++++++++++++++
+ modules/audio_filter/dialogue_dsp.c | 263 ++++++++++++++++++++++++++++
+ modules/audio_filter/dialogue_dsp.h |  78 +++++++++
+ 8 files changed, 617 insertions(+), 2 deletions(-)
+ create mode 100644 modules/audio_filter/dialogue.c
+ create mode 100644 modules/audio_filter/dialogue_dsp.c
+ create mode 100644 modules/audio_filter/dialogue_dsp.h
+
+diff --git a/include/vlc/libvlc_media_player.h b/include/vlc/libvlc_media_player.h
+index 00ac5d9942..d81a6d06f4 100644
+--- a/include/vlc/libvlc_media_player.h
++++ b/include/vlc/libvlc_media_player.h
+@@ -2042,4 +2042,23 @@ LIBVLC_API float libvlc_audio_equalizer_get_amp_at_index( libvlc_equalizer_t *p_
+ LIBVLC_API int libvlc_media_player_set_equalizer( libvlc_media_player_t *p_mi, libvlc_equalizer_t *p_equalizer );
+ 
++/**
++ * Set Voice boost and Night mode on a media player, through the dialogue
++ * audio filter, which runs on the track's own channels before they are mixed
++ * to the output's.
++ *
++ * Voice boost raises the centre channel against the others, or on a track
++ * without one the speech frequencies where the two front channels agree.
++ * Night mode narrows the gap between quiet and loud sounds. A change to either
++ * while the filter runs is glided to with no restart; the filter is put in the
++ * player's audio filters while either is on, and taken out when both are off.
++ * The equalizer and any other audio filter are kept.
++ *
++ * \param p_mi opaque media player handle
++ * \param i_boost Voice boost: 0 off, 1 low, 2 high
++ * \param b_night whether Night mode is on
++ * \return zero on success, -1 on error
++ */
++LIBVLC_API int libvlc_media_player_set_dialogue( libvlc_media_player_t *p_mi, unsigned i_boost, bool b_night );
++
+ /**
+  * Media player roles.
+diff --git a/lib/libvlc.sym b/lib/libvlc.sym
+index 482d95f6f1..5c4329b8f7 100644
+--- a/lib/libvlc.sym
++++ b/lib/libvlc.sym
+@@ -190,4 +190,5 @@ libvlc_media_player_set_agl
+ libvlc_media_player_set_android_context
+ libvlc_media_player_set_chapter
++libvlc_media_player_set_dialogue
+ libvlc_media_player_set_equalizer
+ libvlc_media_player_set_hwnd
+diff --git a/lib/media_player.c b/lib/media_player.c
+index fda1091cc8..8f51e231c5 100644
+--- a/lib/media_player.c
++++ b/lib/media_player.c
+@@ -702,4 +702,6 @@ libvlc_media_player_new( libvlc_instance_t *instance )
+     var_Create (mp, "corks", VLC_VAR_INTEGER);
+     var_Create (mp, "audio-filter", VLC_VAR_STRING);
++    var_Create (mp, "dialogue-boost", VLC_VAR_INTEGER);
++    var_Create (mp, "dialogue-night", VLC_VAR_BOOL);
+     var_Create (mp, "role", VLC_VAR_STRING | VLC_VAR_DOINHERIT);
+     var_Create (mp, "amem-data", VLC_VAR_ADDRESS);
+@@ -2002,4 +2004,50 @@ int libvlc_media_player_add_slave( libvlc_media_player_t *p_mi,
+ #define EQZ_BAND_VALUE_SIZE 12
+ 
++static void AppendAudioFilter( char *psz_filters, const char *psz_name )
++{
++    if( *psz_filters != '\0' )
++        strcat( psz_filters, ":" );
++    strcat( psz_filters, psz_name );
++}
++
++/* The player's audio filters with one of the two it sets put in or taken out, the equalizer before the dialogue filter,
++ * so the dialogue filter's limit is the last thing the sound goes through, and any other filter kept as it was. */
++static char *AudioFiltersWith( libvlc_media_player_t *p_mi, const char *psz_name, bool b_on )
++{
++    char *psz_filters = var_GetString( p_mi, "audio-filter" );
++    if( psz_filters == NULL )
++        return NULL;
++    char *psz_out = malloc( strlen( psz_filters ) + sizeof (":equalizer:dialogue") );
++    if( psz_out == NULL )
++    {
++        free( psz_filters );
++        return NULL;
++    }
++
++    bool b_equalizer = false, b_dialogue = false;
++    char *p = psz_filters, *psz_filter;
++    *psz_out = '\0';
++    while( (psz_filter = strsep( &p, " :" )) != NULL )
++    {
++        if( !strcmp( psz_filter, "equalizer" ) )
++            b_equalizer = true;
++        else if( !strcmp( psz_filter, "dialogue" ) )
++            b_dialogue = true;
++        else if( *psz_filter != '\0' )
++            AppendAudioFilter( psz_out, psz_filter );
++    }
++    free( psz_filters );
++
++    if( !strcmp( psz_name, "equalizer" ) )
++        b_equalizer = b_on;
++    else
++        b_dialogue = b_on;
++    if( b_equalizer )
++        AppendAudioFilter( psz_out, "equalizer" );
++    if( b_dialogue )
++        AppendAudioFilter( psz_out, "dialogue" );
++    return psz_out;
++}
++
+ int libvlc_media_player_set_equalizer( libvlc_media_player_t *p_mi, libvlc_equalizer_t *p_equalizer )
+ {
+@@ -2019,5 +2067,8 @@ int libvlc_media_player_set_equalizer( libvlc_media_player_t *p_mi, libvlc_equal
+         var_SetString( p_mi, "equalizer-bands", bands );
+     }
+-    var_SetString( p_mi, "audio-filter", p_equalizer ? "equalizer" : "" );
++    char *psz_filters = AudioFiltersWith( p_mi, "equalizer", p_equalizer != NULL );
++    if( unlikely(psz_filters == NULL) )
++        return -1;
++    var_SetString( p_mi, "audio-filter", psz_filters );
+ 
+     audio_output_t *p_aout = input_resource_HoldAout( p_mi->input.p_resource );
+@@ -2030,11 +2081,40 @@ int libvlc_media_player_set_equalizer( libvlc_media_player_t *p_mi, libvlc_equal
+         }
+ 
+-        var_SetString( p_aout, "audio-filter", p_equalizer ? "equalizer" : "" );
++        var_SetString( p_aout, "audio-filter", psz_filters );
+         vlc_object_release( p_aout );
+     }
++    free( psz_filters );
+ 
+     return 0;
+ }
+ 
++int libvlc_media_player_set_dialogue( libvlc_media_player_t *p_mi, unsigned i_boost, bool b_night )
++{
++    if( i_boost > 2 )
++        return -1;
++    char *psz_filters = AudioFiltersWith( p_mi, "dialogue", i_boost > 0 || b_night );
++    if( unlikely(psz_filters == NULL) )
++        return -1;
++
++    var_SetInteger( p_mi, "dialogue-boost", i_boost );
++    var_SetBool( p_mi, "dialogue-night", b_night );
++    var_SetString( p_mi, "audio-filter", psz_filters );
++
++    audio_output_t *p_aout = input_resource_HoldAout( p_mi->input.p_resource );
++    if( p_aout != NULL )
++    {
++        /* Only a running dialogue filter has made these; one made later inherits the player's. */
++        if( var_Type( p_aout, "dialogue-boost" ) != 0 )
++        {
++            var_SetInteger( p_aout, "dialogue-boost", i_boost );
++            var_SetBool( p_aout, "dialogue-night", b_night );
++        }
++        var_SetString( p_aout, "audio-filter", psz_filters );
++        vlc_object_release( p_aout );
++    }
++    free( psz_filters );
++    return 0;
++}
++
+ static const char roles[][16] =
+ {
+diff --git a/modules/MODULES_LIST b/modules/MODULES_LIST
+index 994dd37b46..573178fa0d 100644
+--- a/modules/MODULES_LIST
++++ b/modules/MODULES_LIST
+@@ -110,4 +110,5 @@ $Id$
+  * demux_stl: EBU STL subtitles demuxer
+  * demuxdump: Pseudo-demuxer that dumps the stream
++ * dialogue: Voice boost and night mode audio filter
+  * diracsys: BBC Dirac demuxer
+  * direct3d11: video output module using the Direct3D11 API
+diff --git a/modules/audio_filter/Makefile.am b/modules/audio_filter/Makefile.am
+index 309074c75b..9bd95cc073 100644
+--- a/modules/audio_filter/Makefile.am
++++ b/modules/audio_filter/Makefile.am
+@@ -7,4 +7,7 @@ libchorus_flanger_plugin_la_LIBADD = $(LIBM)
+ libcompressor_plugin_la_SOURCES = audio_filter/compressor.c
+ libcompressor_plugin_la_LIBADD = $(LIBM)
++libdialogue_plugin_la_SOURCES = audio_filter/dialogue.c \
++	audio_filter/dialogue_dsp.c audio_filter/dialogue_dsp.h
++libdialogue_plugin_la_LIBADD = $(LIBM)
+ libequalizer_plugin_la_SOURCES = audio_filter/equalizer.c \
+ 	audio_filter/equalizer_presets.h
+@@ -39,4 +42,5 @@ audio_filter_LTLIBRARIES = \
+ 	libchorus_flanger_plugin.la \
+ 	libcompressor_plugin.la \
++	libdialogue_plugin.la \
+ 	libequalizer_plugin.la \
+ 	libkaraoke_plugin.la \
+diff --git a/modules/audio_filter/dialogue.c b/modules/audio_filter/dialogue.c
+new file mode 100644
+index 0000000000..efd4c9860b
+--- /dev/null
++++ b/modules/audio_filter/dialogue.c
+@@ -0,0 +1,169 @@
++/*****************************************************************************
++ * dialogue.c : Voice boost and Night mode
++ *****************************************************************************
++ * Copyright © 2026 Yonto
++ *
++ * This program is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU Lesser General Public License as published by
++ * the Free Software Foundation; either version 2.1 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public License
++ * along with this program; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
++ *****************************************************************************/
++
++/* Runs on the input's own channels, before the remix to the output's, so on a 5.1 track the centre is raised against
++ * the rest before any mix down to two speakers. A setting changed while it plays is taken up at the next block and
++ * glided to, with no restart. */
++
++#ifdef HAVE_CONFIG_H
++# include "config.h"
++#endif
++
++#include <math.h>
++
++#include <vlc_common.h>
++#include <vlc_aout.h>
++#include <vlc_atomic.h>
++#include <vlc_filter.h>
++#include <vlc_plugin.h>
++
++#include "dialogue_dsp.h"
++
++static int  Open (vlc_object_t *);
++static void Close(vlc_object_t *);
++
++#define BOOST_TEXT N_("Voice boost")
++#define BOOST_LONGTEXT N_("Makes voices louder against everything else: " \
++    "0 is off, 1 low, 2 high.")
++#define NIGHT_TEXT N_("Night mode")
++#define NIGHT_LONGTEXT N_("Narrows the gap between quiet and loud sounds.")
++
++vlc_module_begin()
++    set_shortname(N_("Dialogue"))
++    set_description(N_("Voice boost and night mode"))
++    set_category(CAT_AUDIO)
++    set_subcategory(SUBCAT_AUDIO_AFILTER)
++    add_integer_with_range("dialogue-boost", 0, 0, 2, BOOST_TEXT,
++                           BOOST_LONGTEXT, false)
++    add_bool("dialogue-night", false, NIGHT_TEXT, NIGHT_LONGTEXT, false)
++    set_capability("audio filter", 0)
++    set_callbacks(Open, Close)
++vlc_module_end()
++
++struct filter_sys_t
++{
++    dialogue_dsp_t dsp;
++    atomic_uint boost;
++    atomic_bool night;
++};
++
++static int BoostCallback(vlc_object_t *obj, char const *var,
++                         vlc_value_t old, vlc_value_t cur, void *data)
++{
++    filter_sys_t *sys = data;
++    int64_t boost = cur.i_int;
++    atomic_store(&sys->boost, boost < 0 ? 0u : boost > 2 ? 2u : (unsigned)boost);
++    (void) obj; (void) var; (void) old;
++    return VLC_SUCCESS;
++}
++
++static int NightCallback(vlc_object_t *obj, char const *var,
++                         vlc_value_t old, vlc_value_t cur, void *data)
++{
++    filter_sys_t *sys = data;
++    atomic_store(&sys->night, cur.b_bool);
++    (void) obj; (void) var; (void) old;
++    return VLC_SUCCESS;
++}
++
++static block_t *Process(filter_t *filter, block_t *block)
++{
++    filter_sys_t *sys = filter->p_sys;
++    float *samples = (float *)block->p_buffer;
++    size_t count = block->i_nb_samples * sys->dsp.channels;
++
++    /* A float decoder can hand over a NaN or an infinity, which would stay in the filter's states. */
++    for (size_t i = 0; i < count; i++)
++        if (!isfinite(samples[i]))
++            samples[i] = 0.f;
++
++    dialogue_setting_t setting = {
++        .boost = (enum dialogue_boost)atomic_load(&sys->boost),
++        .night = atomic_load(&sys->night),
++    };
++    dialogue_dsp_process(&sys->dsp, samples, block->i_nb_samples, setting);
++    return block;
++}
++
++static void Flush(filter_t *filter)
++{
++    dialogue_dsp_reset(&filter->p_sys->dsp);
++}
++
++/* The index of the centre among the channels in VLC's own order, or -1 where there is none: a mono track's one channel
++ * is VLC's centre, and is shaped as mono. */
++static int CentreOf(const audio_format_t *fmt, unsigned channels)
++{
++    if (channels < 2 || !(fmt->i_physical_channels & AOUT_CHAN_CENTER))
++        return -1;
++    int index = 0;
++    for (unsigned i = 0; pi_vlc_chan_order_wg4[i] != AOUT_CHAN_CENTER; i++)
++        if (fmt->i_physical_channels & pi_vlc_chan_order_wg4[i])
++            index++;
++    return index;
++}
++
++static int Open(vlc_object_t *obj)
++{
++    filter_t *filter = (filter_t *)obj;
++    vlc_object_t *aout = filter->obj.parent;
++
++    if (filter->fmt_in.audio.channel_type != AUDIO_CHANNEL_TYPE_BITMAP)
++        return VLC_EGENERIC;
++    unsigned channels = aout_FormatNbChannels(&filter->fmt_in.audio);
++    if (channels == 0 || filter->fmt_in.audio.i_rate == 0)
++        return VLC_EGENERIC;
++
++    filter_sys_t *sys = malloc(sizeof (*sys));
++    if (unlikely(sys == NULL))
++        return VLC_ENOMEM;
++    dialogue_dsp_init(&sys->dsp, filter->fmt_in.audio.i_rate, channels,
++                      CentreOf(&filter->fmt_in.audio, channels));
++    filter->p_sys = sys;
++
++    atomic_init(&sys->boost, 0u);
++    atomic_init(&sys->night, false);
++    BoostCallback(aout, "dialogue-boost", (vlc_value_t){ .i_int = 0 },
++                  (vlc_value_t){ .i_int = var_CreateGetInteger(aout, "dialogue-boost") }, sys);
++    NightCallback(aout, "dialogue-night", (vlc_value_t){ .b_bool = false },
++                  (vlc_value_t){ .b_bool = var_CreateGetBool(aout, "dialogue-night") }, sys);
++    var_AddCallback(aout, "dialogue-boost", BoostCallback, sys);
++    var_AddCallback(aout, "dialogue-night", NightCallback, sys);
++
++    filter->fmt_in.audio.i_format = VLC_CODEC_FL32;
++    aout_FormatPrepare(&filter->fmt_in.audio);
++    filter->fmt_out.audio = filter->fmt_in.audio;
++    filter->pf_audio_filter = Process;
++    filter->pf_flush = Flush;
++    return VLC_SUCCESS;
++}
++
++static void Close(vlc_object_t *obj)
++{
++    filter_t *filter = (filter_t *)obj;
++    vlc_object_t *aout = filter->obj.parent;
++    filter_sys_t *sys = filter->p_sys;
++
++    var_DelCallback(aout, "dialogue-boost", BoostCallback, sys);
++    var_DelCallback(aout, "dialogue-night", NightCallback, sys);
++    var_Destroy(aout, "dialogue-boost");
++    var_Destroy(aout, "dialogue-night");
++    free(sys);
++}
+diff --git a/modules/audio_filter/dialogue_dsp.c b/modules/audio_filter/dialogue_dsp.c
+new file mode 100644
+index 0000000000..8e88e3fa48
+--- /dev/null
++++ b/modules/audio_filter/dialogue_dsp.c
+@@ -0,0 +1,263 @@
++/*****************************************************************************
++ * dialogue_dsp.c : Voice boost and Night mode on float samples
++ *****************************************************************************
++ * Copyright © 2026 Yonto
++ *
++ * This program is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU Lesser General Public License as published by
++ * the Free Software Foundation; either version 2.1 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public License
++ * along with this program; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
++ *****************************************************************************/
++
++/* Voice boost lowers every channel but the centre, so nothing clips; without a centre it raises the speech band where
++ * the two front channels agree, which is the middle of the picture. Night mode compresses all channels together, and a
++ * limit holds the result under full scale. Every coefficient is worked out in double and kept as a float, so the
++ * samples match those of other ports of the same steps to within the rounding of exp, log10 and pow. */
++
++#ifdef HAVE_CONFIG_H
++# include "config.h"
++#endif
++
++#include <math.h>
++#include <stddef.h>
++
++#include "dialogue_dsp.h"
++
++#define GLIDE_MS 50.0
++#define SPEECH_LOW_HZ 1000.0
++#define SPEECH_HIGH_HZ 4000.0
++#define AGREEMENT_MS 20.0
++#define THRESHOLD_DB -30.0f
++#define RATIO 3.0f
++#define MAKE_UP_DB 10.0f
++#define ATTACK_MS 5.0
++#define RELEASE_MS 300.0
++#define LIMIT_DB -1.0f
++#define LIMIT_RELEASE_MS 50.0
++#define SILENCE 1e-12f
++
++#ifndef M_PI
++# define M_PI 3.14159265358979323846
++#endif
++
++static const float centre_db[] = { 0.0f, 4.0f, 8.0f };
++static const float speech_db[] = { 0.0f, 3.0f, 6.0f };
++
++static float gain_of(float db)
++{
++    return (float)pow(10.0, (double)db / 20.0);
++}
++
++static float smoothing(double ms, unsigned rate)
++{
++    return (float)exp(-1000.0 / (ms * rate));
++}
++
++static float toward(float keep, float current, float value)
++{
++    return keep * current + (1.0f - keep) * value;
++}
++
++static bool is_on(dialogue_setting_t setting)
++{
++    return setting.boost != DIALOGUE_BOOST_OFF || setting.night;
++}
++
++static bool same(dialogue_setting_t a, dialogue_setting_t b)
++{
++    return a.boost == b.boost && a.night == b.night;
++}
++
++static void band_init(dialogue_band_t *band, unsigned rate)
++{
++    double f0 = sqrt(SPEECH_LOW_HZ * SPEECH_HIGH_HZ);
++    double q = f0 / (SPEECH_HIGH_HZ - SPEECH_LOW_HZ);
++    double w0 = 2.0 * M_PI * f0 / rate;
++    double alpha = sin(w0) / (2.0 * q);
++    double a0 = 1.0 + alpha;
++    band->b0 = (float)(alpha / a0);
++    band->a1 = (float)(-2.0 * cos(w0) / a0);
++    band->a2 = (float)((1.0 - alpha) / a0);
++    band->z1 = band->z2 = 0.0f;
++}
++
++static float band_filter(dialogue_band_t *band, float x)
++{
++    float y = band->b0 * x + band->z1;
++    band->z1 = -band->a1 * y + band->z2;
++    band->z2 = -band->b0 * x - band->a2 * y;
++    return y;
++}
++
++static void forget(dialogue_dsp_t *dsp)
++{
++    dsp->left.z1 = dsp->left.z2 = 0.0f;
++    dsp->right.z1 = dsp->right.z2 = 0.0f;
++    dsp->both = dsp->left_power = dsp->right_power = 0.0f;
++    dsp->reduction = 0.0f;
++    dsp->limit = 1.0f;
++}
++
++void dialogue_dsp_init(dialogue_dsp_t *dsp, unsigned rate, unsigned channels, int centre)
++{
++    long glide = lround(GLIDE_MS * rate / 1000.0);
++    dsp->channels = channels;
++    dsp->centre = centre;
++    dsp->glide_frames = glide < 1 ? 1 : (unsigned)glide;
++    dsp->applied.boost = DIALOGUE_BOOST_OFF;
++    dsp->applied.night = false;
++    dsp->others = dsp->others_target = 1.0f;
++    dsp->speech = dsp->speech_target = 0.0f;
++    dsp->night = dsp->night_target = 0.0f;
++    dsp->others_step = dsp->speech_step = dsp->night_step = 0.0f;
++    dsp->glide_left = 0;
++    band_init(&dsp->left, rate);
++    band_init(&dsp->right, rate);
++    dsp->agreement = smoothing(AGREEMENT_MS, rate);
++    dsp->attack = smoothing(ATTACK_MS, rate);
++    dsp->release = smoothing(RELEASE_MS, rate);
++    dsp->limit_release = smoothing(LIMIT_RELEASE_MS, rate);
++    forget(dsp);
++}
++
++void dialogue_dsp_reset(dialogue_dsp_t *dsp)
++{
++    forget(dsp);
++}
++
++static void glide_to(dialogue_dsp_t *dsp, dialogue_setting_t wanted)
++{
++    dsp->applied = wanted;
++    dsp->others_target = dsp->centre >= 0 ? gain_of(-centre_db[wanted.boost]) : 1.0f;
++    dsp->speech_target = dsp->centre < 0 ? gain_of(speech_db[wanted.boost]) - 1.0f : 0.0f;
++    dsp->night_target = wanted.night ? 1.0f : 0.0f;
++    dsp->others_step = (dsp->others_target - dsp->others) / dsp->glide_frames;
++    dsp->speech_step = (dsp->speech_target - dsp->speech) / dsp->glide_frames;
++    dsp->night_step = (dsp->night_target - dsp->night) / dsp->glide_frames;
++    dsp->glide_left = dsp->glide_frames;
++}
++
++static void step(dialogue_dsp_t *dsp)
++{
++    dsp->glide_left--;
++    if (dsp->glide_left == 0)
++    {
++        dsp->others = dsp->others_target;
++        dsp->speech = dsp->speech_target;
++        dsp->night = dsp->night_target;
++    }
++    else
++    {
++        dsp->others += dsp->others_step;
++        dsp->speech += dsp->speech_step;
++        dsp->night += dsp->night_step;
++    }
++}
++
++static float peak_of(const dialogue_dsp_t *dsp, const float *frame)
++{
++    float peak = 0.0f;
++    for (unsigned channel = 0; channel < dsp->channels; channel++)
++    {
++        float magnitude = fabsf(frame[channel]);
++        if (magnitude > peak)
++            peak = magnitude;
++    }
++    return peak;
++}
++
++static void boost_voices(dialogue_dsp_t *dsp, float *frame)
++{
++    if (dsp->centre >= 0)
++    {
++        if (dsp->others == 1.0f)
++            return;
++        for (unsigned channel = 0; channel < dsp->channels; channel++)
++            if ((int)channel != dsp->centre)
++                frame[channel] *= dsp->others;
++        return;
++    }
++    float l = frame[0];
++    float l_band = band_filter(&dsp->left, l);
++    if (dsp->channels == 1)
++    {
++        frame[0] = l + dsp->speech * l_band;
++        return;
++    }
++    float r = frame[1];
++    float r_band = band_filter(&dsp->right, r);
++    dsp->both = toward(dsp->agreement, dsp->both, l_band * r_band);
++    dsp->left_power = toward(dsp->agreement, dsp->left_power, l_band * l_band);
++    dsp->right_power = toward(dsp->agreement, dsp->right_power, r_band * r_band);
++    float power = dsp->left_power + dsp->right_power;
++    float middle = 0.0f;
++    if (power > SILENCE)
++    {
++        middle = 2.0f * dsp->both / power;
++        middle = middle < 0.0f ? 0.0f : middle > 1.0f ? 1.0f : middle;
++    }
++    /* Each channel by its own band, so a voice off the middle comes up by the same dB on both sides and stays where
++     * it is. */
++    frame[0] = l + dsp->speech * middle * l_band;
++    frame[1] = r + dsp->speech * middle * r_band;
++}
++
++static void compress(dialogue_dsp_t *dsp, float *frame)
++{
++    float peak = peak_of(dsp, frame);
++    float wanted = 0.0f;
++    if (peak > gain_of(THRESHOLD_DB))
++        wanted = (20.0f * (float)log10((double)peak) - THRESHOLD_DB) * (1.0f - 1.0f / RATIO);
++    dsp->reduction = toward(wanted > dsp->reduction ? dsp->attack : dsp->release, dsp->reduction, wanted);
++    float gain = gain_of(dsp->night * (MAKE_UP_DB - dsp->reduction));
++    for (unsigned channel = 0; channel < dsp->channels; channel++)
++        frame[channel] *= gain;
++}
++
++static void limit(dialogue_dsp_t *dsp, float *frame)
++{
++    float peak = peak_of(dsp, frame);
++    float ceiling = gain_of(LIMIT_DB);
++    float needed = peak > ceiling ? ceiling / peak : 1.0f;
++    float released = toward(dsp->limit_release, dsp->limit, 1.0f);
++    dsp->limit = needed < released ? needed : released;
++    if (dsp->limit < 1.0f)
++        for (unsigned channel = 0; channel < dsp->channels; channel++)
++            frame[channel] *= dsp->limit;
++}
++
++void dialogue_dsp_process(dialogue_dsp_t *dsp, float *samples, unsigned frames, dialogue_setting_t setting)
++{
++    if (!same(setting, dsp->applied))
++        glide_to(dsp, setting);
++    if (dsp->glide_left == 0 && !is_on(dsp->applied))
++        return;
++    for (unsigned i = 0; i < frames; i++)
++    {
++        if (dsp->glide_left > 0)
++        {
++            step(dsp);
++            if (dsp->glide_left == 0 && !is_on(dsp->applied))
++            {
++                forget(dsp);
++                return;
++            }
++        }
++        float *frame = samples + (size_t)i * dsp->channels;
++        boost_voices(dsp, frame);
++        if (dsp->night > 0.0f || dsp->night_target > 0.0f)
++            compress(dsp, frame);
++        else
++            dsp->reduction = 0.0f;
++        limit(dsp, frame);
++    }
++}
+diff --git a/modules/audio_filter/dialogue_dsp.h b/modules/audio_filter/dialogue_dsp.h
+new file mode 100644
+index 0000000000..2a7f865d60
+--- /dev/null
++++ b/modules/audio_filter/dialogue_dsp.h
+@@ -0,0 +1,78 @@
++/*****************************************************************************
++ * dialogue_dsp.h : Voice boost and Night mode on float samples
++ *****************************************************************************
++ * Copyright © 2026 Yonto
++ *
++ * This program is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU Lesser General Public License as published by
++ * the Free Software Foundation; either version 2.1 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public License
++ * along with this program; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
++ *****************************************************************************/
++
++#ifndef DIALOGUE_DSP_H
++#define DIALOGUE_DSP_H
++
++#include <stdbool.h>
++
++enum dialogue_boost
++{
++    DIALOGUE_BOOST_OFF,
++    DIALOGUE_BOOST_LOW,
++    DIALOGUE_BOOST_HIGH,
++};
++
++typedef struct
++{
++    enum dialogue_boost boost;
++    bool night;
++} dialogue_setting_t;
++
++typedef struct
++{
++    float b0, a1, a2;
++    float z1, z2;
++} dialogue_band_t;
++
++/* The whole state of the filter on one stream: plain data, no allocation. */
++typedef struct
++{
++    unsigned channels;
++    int centre;
++    unsigned glide_frames;
++
++    dialogue_setting_t applied;
++    float others, speech, night;
++    float others_target, speech_target, night_target;
++    float others_step, speech_step, night_step;
++    unsigned glide_left;
++
++    dialogue_band_t left, right;
++    float both, left_power, right_power;
++    float agreement;
++    float reduction;
++    float attack, release;
++    float limit;
++    float limit_release;
++} dialogue_dsp_t;
++
++/* Sets up the filter for interleaved samples of the given channels at the given rate; centre is the index of the
++ * centre channel, or -1 where the layout has none. It starts off. */
++void dialogue_dsp_init(dialogue_dsp_t *dsp, unsigned rate, unsigned channels, int centre);
++
++/* Shapes the frames of samples in place by the setting, gliding to a new one over 50 ms. Off and done gliding, it leaves
++ * them exactly as they are. The samples must be finite. */
++void dialogue_dsp_process(dialogue_dsp_t *dsp, float *samples, unsigned frames, dialogue_setting_t setting);
++
++/* Starts again from silence, as after a seek; the setting and its glide stay. */
++void dialogue_dsp_reset(dialogue_dsp_t *dsp);
++
++#endif
+-- 
+2.55.0
+

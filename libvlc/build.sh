@@ -15,7 +15,8 @@
 # Yadif, Lua, Real RTSP, libzvbi and the Dolby Surround decoder (yonto-app/yonto-player#3249).
 # 3.6.5-8 adds ../vlc/desktop/0403, `libvlc_video_set_access_unit_callbacks`, which tells the app of each video access unit
 # for the Dolby Vision profile 5 software route; 3.6.5-9 adds ../vlc/desktop/0405, `libvlc_video_set_subpicture_callback`,
-# which hands that route each picture's subtitles unblended, to draw over the picture it converts, and ../vlc/0206.
+# which hands that route each picture's subtitles unblended, to draw over the picture it converts, and ../vlc/0206;
+# 3.6.5-10 adds ../vlc/0207, the dialogue audio filter and `libvlc_media_player_set_dialogue`, Voice boost and Night mode.
 # Writes a Maven repository holding the AAR: -Pyonto.libvlcRepo=<it> tries it, and what is kept at yonto-app/libvlc-lgpl
 # (which settings.gradle.kts pins) is a copy of it.
 #
@@ -31,7 +32,7 @@ set -eu
 VLC_ANDROID_TAG=libvlc-3.6.5
 LIBVLCJNI_BRANCH=libvlcjni-3.x
 LIBVLCJNI_HASH=965e8648717076654f463ae64ee1d008d7ff282d
-VERSION=3.6.5-9
+VERSION=3.6.5-10
 : "${ANDROID_SDK:?set ANDROID_SDK}"
 : "${NDK_ARM64:?set NDK_ARM64 to NDK 28}"
 : "${NDK_ARMV7:?set NDK_ARMV7 to NDK 21}"
@@ -147,6 +148,11 @@ for target in arm64-v8a:aarch64-linux-android armeabi-v7a:arm-linux-androideabi;
   fi
   if ! "$nm" -D "$library" | grep -q ' T libvlc_video_set_subpicture_callback$'; then
     echo "$abi libVLC cannot hand over a picture's subtitles unblended" >&2
+    exit 1
+  fi
+  if ! "$nm" -D "$library" | grep -q ' T libvlc_media_player_set_dialogue$' ||
+      ! strings -a "$library" | grep -q 'Voice boost and night mode'; then
+    echo "$abi libVLC has no Voice boost and Night mode" >&2
     exit 1
   fi
   if ! strings -a "$library" | grep -q 'Enhanced field coded P picture'; then
