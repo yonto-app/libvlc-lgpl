@@ -1,8 +1,8 @@
-// The dialogue filter's C (tools/vlc/0207, dialogue_dsp.c) against contracts/dialogue-v1.json, the cases DialogueFilter in
+// The dialogue filter's C (tools/vlc/0207, dialogue_dsp.c) against contracts/dialogue-v2.json, the cases DialogueFilter in
 // :core is held to as well, so the two can't drift: each case's input through the filter, its changes applied from their
 // frames, within the file's tolerance. Prints each case and exits 1 when any is off. Built and run by DialogueFilterCTest.
 //
-//   vectors <dialogue-v1.json>
+//   vectors <dialogue-v2.json>
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -25,7 +25,7 @@ typedef struct value {
 static const char *at;
 
 static void fail(const char *what) {
-    fprintf(stderr, "dialogue-v1.json: %s at \"%.20s\"\n", what, at);
+    fprintf(stderr, "dialogue-v2.json: %s at \"%.20s\"\n", what, at);
     exit(2);
 }
 
@@ -97,7 +97,7 @@ static value_t parse(void) {
 static const value_t *field(const value_t *object, const char *key) {
     for (size_t i = 0; i < object->count; i++)
         if (!strcmp(object->keys[i], key)) return &object->items[i];
-    fprintf(stderr, "dialogue-v1.json: a case has no %s\n", key);
+    fprintf(stderr, "dialogue-v2.json: a case has no %s\n", key);
     exit(2);
 }
 
@@ -105,7 +105,7 @@ static enum dialogue_boost boost_named(const char *name) {
     if (!strcmp(name, "OFF")) return DIALOGUE_BOOST_OFF;
     if (!strcmp(name, "LOW")) return DIALOGUE_BOOST_LOW;
     if (!strcmp(name, "HIGH")) return DIALOGUE_BOOST_HIGH;
-    fprintf(stderr, "dialogue-v1.json: no Voice boost %s\n", name);
+    fprintf(stderr, "dialogue-v2.json: no Voice boost %s\n", name);
     exit(2);
 }
 
@@ -123,7 +123,7 @@ static int run(const value_t *c) {
     const value_t *input = field(c, "input");
     const value_t *output = field(c, "output");
     if (input->count != output->count || input->count % channels) {
-        fprintf(stderr, "dialogue-v1.json: a case's input and output differ in size\n");
+        fprintf(stderr, "dialogue-v2.json: a case's input and output differ in size\n");
         exit(2);
     }
     unsigned frames = (unsigned)(input->count / channels);
@@ -151,7 +151,7 @@ static int run(const value_t *c) {
 
 int main(int argc, char **argv) {
     if (argc != 2) {
-        fprintf(stderr, "usage: vectors <dialogue-v1.json>\n");
+        fprintf(stderr, "usage: vectors <dialogue-v2.json>\n");
         return 2;
     }
     FILE *file = fopen(argv[1], "rb");
@@ -172,8 +172,8 @@ int main(int argc, char **argv) {
 
     at = text;
     value_t vectors = parse();
-    if (strcmp(field(&vectors, "format")->string, "yonto-dialogue-v1")) {
-        fprintf(stderr, "dialogue-v1.json: not yonto-dialogue-v1\n");
+    if (strcmp(field(&vectors, "format")->string, "yonto-dialogue-v2")) {
+        fprintf(stderr, "dialogue-v2.json: not yonto-dialogue-v2\n");
         return 2;
     }
     int tolerance = (int)field(&vectors, "tolerance")->number;
@@ -185,7 +185,7 @@ int main(int argc, char **argv) {
         if (worst > tolerance) failed++;
     }
     if (cases->count < 8) {
-        fprintf(stderr, "dialogue-v1.json: the cases are missing\n");
+        fprintf(stderr, "dialogue-v2.json: the cases are missing\n");
         return 2;
     }
     return failed ? 1 : 0;

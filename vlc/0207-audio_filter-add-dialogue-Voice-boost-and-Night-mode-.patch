@@ -17,9 +17,9 @@ Message-Id: <248bd8d71a2246ee8b0ca04e228846f7f6f8dae0.1797284144.git.336298264+y
  modules/MODULES_LIST                |   1 +
  modules/audio_filter/Makefile.am    |   4 +
  modules/audio_filter/dialogue.c     | 169 ++++++++++++++++++
- modules/audio_filter/dialogue_dsp.c | 263 ++++++++++++++++++++++++++++
+ modules/audio_filter/dialogue_dsp.c | 268 ++++++++++++++++++++++++++++
  modules/audio_filter/dialogue_dsp.h |  78 +++++++++
- 8 files changed, 617 insertions(+), 2 deletions(-)
+ 8 files changed, 622 insertions(+), 2 deletions(-)
  create mode 100644 modules/audio_filter/dialogue.c
  create mode 100644 modules/audio_filter/dialogue_dsp.c
  create mode 100644 modules/audio_filter/dialogue_dsp.h
@@ -381,10 +381,10 @@ index 0000000000..efd4c9860b
 +}
 diff --git a/modules/audio_filter/dialogue_dsp.c b/modules/audio_filter/dialogue_dsp.c
 new file mode 100644
-index 0000000000..8e88e3fa48
+index 0000000000..28b3c4340b
 --- /dev/null
 +++ b/modules/audio_filter/dialogue_dsp.c
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,268 @@
 +/*****************************************************************************
 + * dialogue_dsp.c : Voice boost and Night mode on float samples
 + *****************************************************************************
@@ -405,8 +405,9 @@ index 0000000000..8e88e3fa48
 + * Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
 + *****************************************************************************/
 +
-+/* Voice boost lowers every channel but the centre, so nothing clips; without a centre it raises the speech band where
-+ * the two front channels agree, which is the middle of the picture. Night mode compresses all channels together, and a
++/* Voice boost raises the centre by half its lift and lowers every other channel by the other half, so the voices come up
++ * and the programme as a whole stays about as loud; without a centre it raises the speech band where the two front
++ * channels agree, which is the middle of the picture. Night mode compresses all channels together, and a
 + * limit holds the result under full scale. Every coefficient is worked out in double and kept as a float, so the
 + * samples match those of other ports of the same steps to within the rounding of exp, log10 and pow. */
 +
@@ -436,7 +437,7 @@ index 0000000000..8e88e3fa48
 +# define M_PI 3.14159265358979323846
 +#endif
 +
-+static const float centre_db[] = { 0.0f, 4.0f, 8.0f };
++static const float half_centre_db[] = { 0.0f, 2.0f, 4.0f };
 +static const float speech_db[] = { 0.0f, 3.0f, 6.0f };
 +
 +static float gain_of(float db)
@@ -502,10 +503,11 @@ index 0000000000..8e88e3fa48
 +    dsp->glide_frames = glide < 1 ? 1 : (unsigned)glide;
 +    dsp->applied.boost = DIALOGUE_BOOST_OFF;
 +    dsp->applied.night = false;
++    dsp->voices = dsp->voices_target = 1.0f;
 +    dsp->others = dsp->others_target = 1.0f;
 +    dsp->speech = dsp->speech_target = 0.0f;
 +    dsp->night = dsp->night_target = 0.0f;
-+    dsp->others_step = dsp->speech_step = dsp->night_step = 0.0f;
++    dsp->voices_step = dsp->others_step = dsp->speech_step = dsp->night_step = 0.0f;
 +    dsp->glide_left = 0;
 +    band_init(&dsp->left, rate);
 +    band_init(&dsp->right, rate);
@@ -524,9 +526,11 @@ index 0000000000..8e88e3fa48
 +static void glide_to(dialogue_dsp_t *dsp, dialogue_setting_t wanted)
 +{
 +    dsp->applied = wanted;
-+    dsp->others_target = dsp->centre >= 0 ? gain_of(-centre_db[wanted.boost]) : 1.0f;
++    dsp->voices_target = dsp->centre >= 0 ? gain_of(half_centre_db[wanted.boost]) : 1.0f;
++    dsp->others_target = dsp->centre >= 0 ? gain_of(-half_centre_db[wanted.boost]) : 1.0f;
 +    dsp->speech_target = dsp->centre < 0 ? gain_of(speech_db[wanted.boost]) - 1.0f : 0.0f;
 +    dsp->night_target = wanted.night ? 1.0f : 0.0f;
++    dsp->voices_step = (dsp->voices_target - dsp->voices) / dsp->glide_frames;
 +    dsp->others_step = (dsp->others_target - dsp->others) / dsp->glide_frames;
 +    dsp->speech_step = (dsp->speech_target - dsp->speech) / dsp->glide_frames;
 +    dsp->night_step = (dsp->night_target - dsp->night) / dsp->glide_frames;
@@ -538,12 +542,14 @@ index 0000000000..8e88e3fa48
 +    dsp->glide_left--;
 +    if (dsp->glide_left == 0)
 +    {
++        dsp->voices = dsp->voices_target;
 +        dsp->others = dsp->others_target;
 +        dsp->speech = dsp->speech_target;
 +        dsp->night = dsp->night_target;
 +    }
 +    else
 +    {
++        dsp->voices += dsp->voices_step;
 +        dsp->others += dsp->others_step;
 +        dsp->speech += dsp->speech_step;
 +        dsp->night += dsp->night_step;
@@ -566,11 +572,10 @@ index 0000000000..8e88e3fa48
 +{
 +    if (dsp->centre >= 0)
 +    {
-+        if (dsp->others == 1.0f)
++        if (dsp->voices == 1.0f && dsp->others == 1.0f)
 +            return;
 +        for (unsigned channel = 0; channel < dsp->channels; channel++)
-+            if ((int)channel != dsp->centre)
-+                frame[channel] *= dsp->others;
++            frame[channel] *= (int)channel == dsp->centre ? dsp->voices : dsp->others;
 +        return;
 +    }
 +    float l = frame[0];
@@ -650,7 +655,7 @@ index 0000000000..8e88e3fa48
 +}
 diff --git a/modules/audio_filter/dialogue_dsp.h b/modules/audio_filter/dialogue_dsp.h
 new file mode 100644
-index 0000000000..2a7f865d60
+index 0000000000..fb57da8fba
 --- /dev/null
 +++ b/modules/audio_filter/dialogue_dsp.h
 @@ -0,0 +1,78 @@
@@ -706,9 +711,9 @@ index 0000000000..2a7f865d60
 +    unsigned glide_frames;
 +
 +    dialogue_setting_t applied;
-+    float others, speech, night;
-+    float others_target, speech_target, night_target;
-+    float others_step, speech_step, night_step;
++    float voices, others, speech, night;
++    float voices_target, others_target, speech_target, night_target;
++    float voices_step, others_step, speech_step, night_step;
 +    unsigned glide_left;
 +
 +    dialogue_band_t left, right;
