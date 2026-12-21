@@ -1,0 +1,58 @@
+From 41c9fa586b0ebd8f996b9c1e8c71b18a98280fd9 Mon Sep 17 00:00:00 2001
+From: yonto-app <336298264+yonto-app@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 13:51:47 +1300
+Subject: [PATCH] lib: save the configuration only where it is not ignored
+Message-Id: <41c9fa586b0ebd8f996b9c1e8c71b18a98280fd9.ignored-config-unsaved.336298264+yonto-app@users.noreply.github.com>
+
+VLCKit saves it whenever a player stops or a parsed media is freed, though
+libvlc_InternalCleanup saves it only without --ignore-config, the default.
+The save holds config_lock for reading and takes it again for reading in
+config_GetConfigFile, so a writer queued in between, such as auhal storing
+its volume or device as another player's audio starts or stops, deadlocks
+both on Darwin, where a waiting writer goes before a new reader.
+---
+ lib/media.c        | 3 ++-
+ lib/media_player.c | 6 ++++--
+ 2 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/lib/media.c b/lib/media.c
+index b46a4c7277..8e3f9d24c1 100644
+--- a/lib/media.c
++++ b/lib/media.c
+@@ -612,7 +612,8 @@ void libvlc_media_release( libvlc_media_t *p_md )
+     libvlc_event_send( &p_md->event_manager, &event );
+ 
+     libvlc_event_manager_destroy( &p_md->event_manager );
+-    if( p_md->is_parsed )
++    if( p_md->is_parsed
++     && !var_InheritBool( p_md->p_libvlc_instance->p_libvlc_int, "ignore-config" ) )
+         config_AutoSaveConfigFile( p_md->p_libvlc_instance->p_libvlc_int );
+     libvlc_release( p_md->p_libvlc_instance );
+     free( p_md );
+diff --git a/lib/media_player.c b/lib/media_player.c
+index 71754299d5..23c37932cb 100644
+--- a/lib/media_player.c
++++ b/lib/media_player.c
+@@ -225,7 +225,8 @@ release_input_thread(libvlc_media_player_t *mp, bool async)
+         if (!async)
+         {
+             input_Close(input);
+-            config_AutoSaveConfigFile(mp);
++            if (!var_InheritBool(mp, "ignore-config"))
++                config_AutoSaveConfigFile(mp);
+         }
+         else
+         {
+@@ -1226,7 +1227,8 @@ worker_thread(void *data)
+         unlock_input(mp);
+ 
+         input_Close(input);
+-        config_AutoSaveConfigFile(mp);
++        if (!var_InheritBool(mp, "ignore-config"))
++            config_AutoSaveConfigFile(mp);
+ 
+         lock_input(mp);
+         mp->worker.close_input = NULL;
+-- 
+2.55.0
+
