@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Message-Id: <b2e61f5f44507ab8a07e76dba668577b27d32101.1798024851.git.336298264+yonto-app@users.noreply.github.com>
+From: yonto-app <336298264+yonto-app@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:20:51 +1300
+Subject: [PATCH] VideoHelper: remove the layout listener when released
+
+release() removed the listener it added to the video layout only when
+the views were still attached, and they are not once their surface has
+gone, so the layout kept one listener per attach for as long as it
+lived.
+
+Message-Id: <b2e61f5f44507ab8a07e76dba668577b27d32101.1798024851.git.336298264+yonto-app@users.noreply.github.com>
+---
+ libvlc/src/org/videolan/libvlc/VideoHelper.java | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/libvlc/src/org/videolan/libvlc/VideoHelper.java b/libvlc/src/org/videolan/libvlc/VideoHelper.java
+index 044276f..2bb5700 100644
+--- a/libvlc/src/org/videolan/libvlc/VideoHelper.java
++++ b/libvlc/src/org/videolan/libvlc/VideoHelper.java
+@@ -76,6 +76,7 @@ class VideoHelper implements IVLCVout.OnNewVideoLayoutListener {
+ 
+     void release() {
+         if (mMediaPlayer.getVLCVout().areViewsAttached()) detachViews();
++        else removeOnLayoutChangeListener();
+         mMediaPlayer = null;
+         mVideoSurfaceFrame = null;
+         mHandler.removeCallbacks(null);
+@@ -119,12 +120,16 @@ class VideoHelper implements IVLCVout.OnNewVideoLayoutListener {
+     }
+ 
+     void detachViews() {
++        removeOnLayoutChangeListener();
++        mMediaPlayer.setVideoTrackEnabled(false);
++        mMediaPlayer.getVLCVout().detachViews();
++    }
++
++    private void removeOnLayoutChangeListener() {
+         if (mOnLayoutChangeListener != null && mVideoSurfaceFrame != null) {
+             mVideoSurfaceFrame.removeOnLayoutChangeListener(mOnLayoutChangeListener);
+             mOnLayoutChangeListener = null;
+         }
+-        mMediaPlayer.setVideoTrackEnabled(false);
+-        mMediaPlayer.getVLCVout().detachViews();
+     }
+ 
+     private void changeMediaPlayerLayout(int displayW, int displayH) {
+-- 
+2.55.0
+

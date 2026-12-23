@@ -17,7 +17,9 @@
 # for the Dolby Vision profile 5 software route; 3.6.5-9 adds ../vlc/desktop/0405, `libvlc_video_set_subpicture_callback`,
 # which hands that route each picture's subtitles unblended, to draw over the picture it converts, and ../vlc/0206;
 # 3.6.5-10 adds ../vlc/0207, the dialogue audio filter and `libvlc_media_player_set_dialogue`, Voice boost and Night mode,
-# and 3.6.5-11 has its filter at dialogue-v2, the centre raised as the rest is lowered.
+# and 3.6.5-11 has its filter at dialogue-v2, the centre raised as the rest is lowered; 3.6.5-12 adds ../vlc/0208, a video
+# output made while paused told of the pause, and libvlcjni/0504, `VideoHelper.release` taking its layout listener off
+# the views libVLC let go of by itself.
 # Writes a Maven repository holding the AAR: -Pyonto.libvlcRepo=<it> tries it, and what is kept at yonto-app/libvlc-lgpl
 # (which settings.gradle.kts pins) is a copy of it.
 #
@@ -33,7 +35,7 @@ set -eu
 VLC_ANDROID_TAG=libvlc-3.6.5
 LIBVLCJNI_BRANCH=libvlcjni-3.x
 LIBVLCJNI_HASH=965e8648717076654f463ae64ee1d008d7ff282d
-VERSION=3.6.5-11
+VERSION=3.6.5-12
 : "${ANDROID_SDK:?set ANDROID_SDK}"
 : "${NDK_ARM64:?set NDK_ARM64 to NDK 28}"
 : "${NDK_ARMV7:?set NDK_ARMV7 to NDK 21}"

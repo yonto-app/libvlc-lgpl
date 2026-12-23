@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Message-Id: <21c67532a9dc94e0276b61307e280b07c9d7ae8a.1798024851.git.336298264+yonto-app@users.noreply.github.com>
+From: yonto-app <336298264+yonto-app@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:20:51 +1300
+Subject: [PATCH] input: decoder: pause a video output made while the decoder
+ is paused
+
+The decoder thread tells its outputs of a pause only when the pause
+changes, so a video output requested after that (a software decoder
+makes its output with its first decoded picture, which a paused input
+decodes only for a seek) always starts playing. The picture of a seek
+made while paused is then held for a date that never comes, and the
+video stays black until playback resumes.
+
+Keep what the outputs were told and tell a new video output of a pause
+as it is made, as master's 63488e047dfeb25e23e7a210b0c38ff609f86516
+("decoder: update the state directly when creating an output") does.
+
+Message-Id: <21c67532a9dc94e0276b61307e280b07c9d7ae8a.1798024851.git.336298264+yonto-app@users.noreply.github.com>
+---
+ src/input/decoder.c | 25 ++++++++++++++++++++++---
+ 1 file changed, 22 insertions(+), 3 deletions(-)
+
+diff --git a/src/input/decoder.c b/src/input/decoder.c
+index 69488a681c..8624d64bc0 100644
+--- a/src/input/decoder.c
++++ b/src/input/decoder.c
+@@ -116,6 +116,11 @@ struct decoder_owner_sys_t
+     vlc_tick_t pause_date;
+     unsigned frames_countdown;
+     bool paused;
++    /* What the video output was last told, which a video output made after it
++     * is told too */
++    vlc_mutex_t output_pause_lock;
++    bool output_paused;
++    vlc_tick_t output_pause_date;
+ 
+     bool error;
+ 
+@@ -530,6 +535,7 @@ static int vout_update_format( decoder_t *p_dec )
+                                              dpb_size +
+                                              p_dec->i_extra_picture_buffers + 1,
+                                              true );
++        vlc_mutex_lock( &p_owner->output_pause_lock );
+         vlc_mutex_lock( &p_owner->lock );
+         p_owner->p_vout = p_vout;
+ 
+@@ -537,6 +543,12 @@ static int vout_update_format( decoder_t *p_dec )
+         p_owner->fmt.video.i_chroma = p_dec->fmt_out.i_codec;
+         vlc_mutex_unlock( &p_owner->lock );
+ 
++        /* A requested vout always starts playing, so one made while paused
++         * would show the picture of a paused seek only once playback goes on */
++        if( p_vout != NULL && p_owner->output_paused )
++            vout_ChangePause( p_vout, true, p_owner->output_pause_date );
++        vlc_mutex_unlock( &p_owner->output_pause_lock );
++
+         if( p_owner->p_input != NULL )
+             input_SendEventVout( p_owner->p_input );
+         if( p_vout == NULL )
+@@ -1542,7 +1554,6 @@ static void *DecoderThread( void *p_data )
+ {
+     decoder_t *p_dec = (decoder_t *)p_data;
+     decoder_owner_sys_t *p_owner = p_dec->p_owner;
+-    bool paused = false;
+ 
+     /* The decoder's main loop */
+     vlc_fifo_Lock( p_owner->p_fifo );
+@@ -1571,18 +1582,22 @@ static void *DecoderThread( void *p_data )
+             continue;
+         }
+ 
+-        if( paused != p_owner->paused )
++        if( p_owner->output_paused != p_owner->paused )
+         {   /* Update playing/paused status of the output */
+             int canc = vlc_savecancel();
+             vlc_tick_t date = p_owner->pause_date;
++            bool paused = p_owner->paused;
+ 
+-            paused = p_owner->paused;
+             vlc_fifo_Unlock( p_owner->p_fifo );
+ 
+             /* NOTE: Only the audio and video outputs care about pause. */
+             msg_Dbg( p_dec, "toggling %s", paused ? "resume" : "pause" );
++            vlc_mutex_lock( &p_owner->output_pause_lock );
++            p_owner->output_paused = paused;
++            p_owner->output_pause_date = date;
+             if( p_owner->p_vout != NULL )
+                 vout_ChangePause( p_owner->p_vout, paused, date );
++            vlc_mutex_unlock( &p_owner->output_pause_lock );
+             if( p_owner->p_aout != NULL )
+                 aout_DecChangePause( p_owner->p_aout, paused, date );
+ 
+@@ -1693,6 +1708,8 @@ static decoder_t * CreateDecoder( vlc_object_t *p_parent,
+     p_owner->paused = false;
+     p_owner->pause_date = VLC_TICK_INVALID;
+     p_owner->frames_countdown = 0;
++    p_owner->output_paused = false;
++    p_owner->output_pause_date = VLC_TICK_INVALID;
+ 
+     p_owner->b_waiting = false;
+     p_owner->b_first = true;
+@@ -1718,6 +1735,7 @@ static decoder_t * CreateDecoder( vlc_object_t *p_parent,
+     }
+ 
+     vlc_mutex_init( &p_owner->lock );
++    vlc_mutex_init( &p_owner->output_pause_lock );
+     vlc_cond_init( &p_owner->wait_request );
+     vlc_cond_init( &p_owner->wait_acknowledge );
+     vlc_cond_init( &p_owner->wait_fifo );
+@@ -1879,6 +1897,7 @@ static void DeleteDecoder( decoder_t * p_dec )
+     vlc_cond_destroy( &p_owner->wait_fifo );
+     vlc_cond_destroy( &p_owner->wait_acknowledge );
+     vlc_cond_destroy( &p_owner->wait_request );
++    vlc_mutex_destroy( &p_owner->output_pause_lock );
+     vlc_mutex_destroy( &p_owner->lock );
+ 
+     vlc_object_release( p_dec );
+-- 
+2.55.0
+
