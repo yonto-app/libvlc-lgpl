@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-Message-Id: <21c67532a9dc94e0276b61307e280b07c9d7ae8a.1798024851.git.336298264+yonto-app@users.noreply.github.com>
+Message-Id: <e6363ae5b8b2acfb091e3374ab1c48b8d1ebe429.1798028879.git.336298264+yonto-app@users.noreply.github.com>
 From: yonto-app <336298264+yonto-app@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 00:20:51 +1300
 Subject: [PATCH] input: decoder: pause a video output made while the decoder
@@ -15,14 +15,18 @@ video stays black until playback resumes.
 Keep what the outputs were told and tell a new video output of a pause
 as it is made, as master's 63488e047dfeb25e23e7a210b0c38ff609f86516
 ("decoder: update the state directly when creating an output") does.
+The decoder thread and the format update, which MediaCodec makes from
+its own thread, pause the vout under one lock, and the old vout is let
+go of under it too: a vout requested again is reinitialised playing, so
+a pause passed on to it before then would otherwise reach it twice.
 
-Message-Id: <21c67532a9dc94e0276b61307e280b07c9d7ae8a.1798024851.git.336298264+yonto-app@users.noreply.github.com>
+Message-Id: <e6363ae5b8b2acfb091e3374ab1c48b8d1ebe429.1798028879.git.336298264+yonto-app@users.noreply.github.com>
 ---
- src/input/decoder.c | 25 ++++++++++++++++++++++---
- 1 file changed, 22 insertions(+), 3 deletions(-)
+ src/input/decoder.c | 29 ++++++++++++++++++++++++++---
+ 1 file changed, 26 insertions(+), 3 deletions(-)
 
 diff --git a/src/input/decoder.c b/src/input/decoder.c
-index 69488a681c..8624d64bc0 100644
+index 69488a681c..6f22973243 100644
 --- a/src/input/decoder.c
 +++ b/src/input/decoder.c
 @@ -116,6 +116,11 @@ struct decoder_owner_sys_t
@@ -37,7 +41,23 @@ index 69488a681c..8624d64bc0 100644
  
      bool error;
  
-@@ -530,6 +535,7 @@ static int vout_update_format( decoder_t *p_dec )
+@@ -498,11 +503,15 @@ static int vout_update_format( decoder_t *p_dec )
+ 
+         video_format_AdjustColorSpace( &fmt );
+ 
++        /* Taken here too, so a pause the decoder thread passes on meanwhile
++         * reaches no vout but the one requested below */
++        vlc_mutex_lock( &p_owner->output_pause_lock );
+         vlc_mutex_lock( &p_owner->lock );
+ 
+         p_vout = p_owner->p_vout;
+         p_owner->p_vout = NULL;
+         vlc_mutex_unlock( &p_owner->lock );
++        vlc_mutex_unlock( &p_owner->output_pause_lock );
+ 
+         unsigned dpb_size;
+         switch( p_dec->fmt_in.i_codec )
+@@ -530,6 +539,7 @@ static int vout_update_format( decoder_t *p_dec )
                                               dpb_size +
                                               p_dec->i_extra_picture_buffers + 1,
                                               true );
@@ -45,7 +65,7 @@ index 69488a681c..8624d64bc0 100644
          vlc_mutex_lock( &p_owner->lock );
          p_owner->p_vout = p_vout;
  
-@@ -537,6 +543,12 @@ static int vout_update_format( decoder_t *p_dec )
+@@ -537,6 +547,12 @@ static int vout_update_format( decoder_t *p_dec )
          p_owner->fmt.video.i_chroma = p_dec->fmt_out.i_codec;
          vlc_mutex_unlock( &p_owner->lock );
  
@@ -58,7 +78,7 @@ index 69488a681c..8624d64bc0 100644
          if( p_owner->p_input != NULL )
              input_SendEventVout( p_owner->p_input );
          if( p_vout == NULL )
-@@ -1542,7 +1554,6 @@ static void *DecoderThread( void *p_data )
+@@ -1542,7 +1558,6 @@ static void *DecoderThread( void *p_data )
  {
      decoder_t *p_dec = (decoder_t *)p_data;
      decoder_owner_sys_t *p_owner = p_dec->p_owner;
@@ -66,7 +86,7 @@ index 69488a681c..8624d64bc0 100644
  
      /* The decoder's main loop */
      vlc_fifo_Lock( p_owner->p_fifo );
-@@ -1571,18 +1582,22 @@ static void *DecoderThread( void *p_data )
+@@ -1571,18 +1586,22 @@ static void *DecoderThread( void *p_data )
              continue;
          }
  
@@ -91,7 +111,7 @@ index 69488a681c..8624d64bc0 100644
              if( p_owner->p_aout != NULL )
                  aout_DecChangePause( p_owner->p_aout, paused, date );
  
-@@ -1693,6 +1708,8 @@ static decoder_t * CreateDecoder( vlc_object_t *p_parent,
+@@ -1693,6 +1712,8 @@ static decoder_t * CreateDecoder( vlc_object_t *p_parent,
      p_owner->paused = false;
      p_owner->pause_date = VLC_TICK_INVALID;
      p_owner->frames_countdown = 0;
@@ -100,7 +120,7 @@ index 69488a681c..8624d64bc0 100644
  
      p_owner->b_waiting = false;
      p_owner->b_first = true;
-@@ -1718,6 +1735,7 @@ static decoder_t * CreateDecoder( vlc_object_t *p_parent,
+@@ -1718,6 +1739,7 @@ static decoder_t * CreateDecoder( vlc_object_t *p_parent,
      }
  
      vlc_mutex_init( &p_owner->lock );
@@ -108,7 +128,7 @@ index 69488a681c..8624d64bc0 100644
      vlc_cond_init( &p_owner->wait_request );
      vlc_cond_init( &p_owner->wait_acknowledge );
      vlc_cond_init( &p_owner->wait_fifo );
-@@ -1879,6 +1897,7 @@ static void DeleteDecoder( decoder_t * p_dec )
+@@ -1879,6 +1901,7 @@ static void DeleteDecoder( decoder_t * p_dec )
      vlc_cond_destroy( &p_owner->wait_fifo );
      vlc_cond_destroy( &p_owner->wait_acknowledge );
      vlc_cond_destroy( &p_owner->wait_request );
