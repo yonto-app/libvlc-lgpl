@@ -55,7 +55,21 @@ work="${LIBVLC_WORK:-$HOME/.cache/yonto/libvlc}"
 mkdir -p "$work"
 cd "$work"
 
+# One run at a time: another checkout's would reset the sources under this one.
+if ! mkdir lock 2>/dev/null; then
+  if kill -0 "$(cat lock/pid 2>/dev/null)" 2>/dev/null; then
+    echo "$work is in use by another build ($(cat lock/pid)); wait for it, or set LIBVLC_WORK" >&2
+  else
+    echo "$work/lock was left by a build that was killed: remove it if no other is running" >&2
+  fi
+  exit 1
+fi
+echo $$ > lock/pid
+trap 'rm -rf "$work/lock"' EXIT
+trap 'exit 1' HUP INT TERM
+
 if [ "$(du -sk . | cut -f1)" -gt $((12 * 1024 * 1024)) ]; then
+  rm -f ./*.key
   rm -rf vlc-android libvlcjni
 fi
 
@@ -72,6 +86,7 @@ export GIT_COMMITTER_NAME=yonto-app GIT_COMMITTER_EMAIL=336298264+yonto-app@user
 export SOURCE_DATE_EPOCH=1767225600
 cores="$(getconf _NPROCESSORS_ONLN)"
 export MAKEFLAGS="${MAKEFLAGS:--j$((cores > 5 ? cores - 4 : 1))}"
+compile_args="-l --license a"
 
 # restore <repository> <commit> <patch...>: the commit with the patches on it, and none of the files a build made.
 restore() {
@@ -129,13 +144,14 @@ check_all_patches() {
 }
 
 # contribs_key <abi> <ndk>: everything an ABI's third-party libraries are made from: VLC's recipes and patches for them and
-# its build tools, the flags (compile-libvlc.sh), the NDK, whose binutils may have been swapped, and the paths they hold.
+# its build tools, the flags (compile-libvlc.sh, compile_args and NO_OPTIM), the NDK, whose binutils may have been swapped,
+# and the paths they hold.
 contribs_key() {
   {
-    echo "$1 $2 $work $ac_cv_prog_cc_c23 $SOURCE_DATE_EPOCH"
+    echo "$1 $2 $work $compile_args ${NO_OPTIM:-} $ac_cv_prog_cc_c23 $SOURCE_DATE_EPOCH"
     cat "$2/source.properties" libvlcjni/buildsystem/compile-libvlc.sh
     git -C "$vlc" rev-parse HEAD:contrib HEAD:extras/tools
-    for tool in "$2"/toolchains/llvm/prebuilt/*/bin/*-ar "$2"/toolchains/llvm/prebuilt/*/bin/*-ranlib; do shasum -a 256 "$tool"; done
+    find "$2"/toolchains/*/prebuilt/*/bin | grep -E -- '-(ar|as|ld|nm|objcopy|objdump|ranlib|readelf|strip)$' | sort | tr '\n' '\0' | xargs -0 shasum -a 256
   } | shasum -a 256 | cut -d' ' -f1
 }
 
@@ -144,6 +160,7 @@ reuse() {
   held="$1" key="$2"
   shift 2
   [ "$(cat "$held" 2>/dev/null)" = "$key" ] && return
+  rm -f "$held"
   rm -rf "$@"
   echo "$key" > "$held"
 }
@@ -155,7 +172,7 @@ build() {
   reuse "contribs-$tuple.key" "$(contribs_key "$abi" "$ndk")" "$prefix" "$vlc/contrib/contrib-android-$tuple"
   mkdir -p "$prefix/lib/pkgconfig"
   printf 'prefix=%s\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\nName: gpg-error\nDescription: GnuPG error library\nVersion: 1.50\nCflags: -I${includedir}\nLibs: -L${libdir} -lgpg-error\n' "$prefix" > "$prefix/lib/pkgconfig/gpg-error.pc"
-  (cd vlc-android && ANDROID_NDK="$ndk" nice sh buildsystem/compile.sh -l -a "$abi" --license a)
+  (cd vlc-android && ANDROID_NDK="$ndk" nice sh buildsystem/compile.sh $compile_args -a "$abi")
 }
 
 reuse tools.key "$(uname -m) $work $(git -C "$vlc" rev-parse HEAD:extras/tools)" "$vlc/extras/tools"
@@ -198,7 +215,12 @@ for target in arm64-v8a:aarch64-linux-android armeabi-v7a:arm-linux-androideabi;
     exit 1
   fi
   # What ships is stripped, so the library ndk-build linked it from is read for the entry of each plugin made from a GPL source.
-  gpl="$(gpl_plugins "$work/libvlcjni/vlc" "$work/libvlcjni/vlc/build-android-${target#*:}" | tr '\n' '|')"
+  gpl="$(gpl_plugins "$work/libvlcjni/vlc" "$work/libvlcjni/vlc/build-android-${target#*:}")"
+  if [ -z "$gpl" ]; then
+    echo "No GPL plugin was found for $abi, and VLC always has some" >&2
+    exit 1
+  fi
+  gpl="$(echo "$gpl" | tr '\n' '|')"
   if "$nm" "$work/libvlcjni/libvlc/jni/obj/local/$abi/libvlc.so" | grep -q -E " (RenderYadif|vbi_decoder_new|vlc_entry__(${gpl}lua|access_realrtsp))\$"; then
     echo "$abi libvlc.so holds a GPL plugin" >&2
     exit 1

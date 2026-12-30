@@ -67,7 +67,6 @@ gpl_plugins() {
 # naming each, before they are linked into one library.
 remove_gpl_plugins() {
   read_libraries "$2"
-  read_libraries "$2"
   find "$3" -name 'lib*_plugin.a' | while read -r _plugin; do
     _gpl="$(gpl_sources_of "$1" "$2" "$(basename "$_plugin" .a)" | tr '\n' ' ')"
     if [ -n "$_gpl" ]; then

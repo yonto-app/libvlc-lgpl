@@ -72,6 +72,7 @@ refuse_gpl_contribs() {
 
 # Copies every plugin of folder $1 that no GPL source is in to folder $2, naming the ones left out; .$3 is their extension.
 copy_lgpl_plugins() {
+  read_libraries "$PWD"
   left_out=""
   for plugin in "$1"/*/*."$3"; do
     name="$(basename "$plugin" ".$3")"
