@@ -151,7 +151,7 @@ contribs_key() {
     echo "$1 $2 $work $compile_args ${NO_OPTIM:-} $ac_cv_prog_cc_c23 $SOURCE_DATE_EPOCH"
     cat "$2/source.properties" libvlcjni/buildsystem/compile-libvlc.sh
     git -C "$vlc" rev-parse HEAD:contrib HEAD:extras/tools
-    find "$2"/toolchains/*/prebuilt/*/bin | grep -E -- '-(ar|as|ld|nm|objcopy|objdump|ranlib|readelf|strip)$' | sort | tr '\n' '\0' | xargs -0 shasum -a 256
+    find "$2"/toolchains/*/prebuilt | grep -E '/bin/([^/]+-)?(ar|as|ld|nm|objcopy|objdump|ranlib|readelf|strip)$' | sort | tr '\n' '\0' | xargs -0 shasum -a 256
   } | shasum -a 256 | cut -d' ' -f1
 }
 
