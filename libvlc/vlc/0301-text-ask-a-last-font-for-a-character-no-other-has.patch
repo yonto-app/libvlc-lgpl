@@ -1,0 +1,324 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Message-Id: <ec9a215da586ac3efd9b56df4154c223e7434dc2.1798663033.git.336298264+yonto-app@users.noreply.github.com>
+From: yonto-app <336298264+yonto-app@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 09:37:13 +1300
+Subject: [PATCH] text: ask a last font for a character no other font has
+
+"freetype-last-font" names a font file. On Android the FreeType text
+renderer puts it after every fallback font the system lists, and the
+libass decoder after the track's own fonts and the default one, through
+an ass_set_last_font added to the libass contrib. A character another
+font has is drawn as before, and with the option unset nothing changes.
+
+In libass a face is sized by its ascent and descent, so the last font
+takes those of the face the character would have come from, which keeps
+its em as large.
+
+Message-Id: <ec9a215da586ac3efd9b56df4154c223e7434dc2.1798663033.git.336298264+yonto-app@users.noreply.github.com>
+---
+ .../src/ass/0002-add-ass_set_last_font.patch  | 184 ++++++++++++++++++
+ contrib/src/ass/rules.mak                     |   1 +
+ modules/codec/libass.c                        |   9 +
+ .../text_renderer/freetype/fonts/android.c    |  30 ++-
+ modules/text_renderer/freetype/freetype.c     |   7 +
+ 5 files changed, 230 insertions(+), 1 deletion(-)
+ create mode 100644 contrib/src/ass/0002-add-ass_set_last_font.patch
+
+diff --git a/contrib/src/ass/0002-add-ass_set_last_font.patch b/contrib/src/ass/0002-add-ass_set_last_font.patch
+new file mode 100644
+index 0000000000..9cbdff93ba
+--- /dev/null
++++ b/contrib/src/ass/0002-add-ass_set_last_font.patch
+@@ -0,0 +1,184 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: yonto-app <336298264+yonto-app@users.noreply.github.com>
++Date: Thu, 31 Dec 2026 09:37:13 +1300
++Subject: [PATCH] Add ass_set_last_font, a font asked only for a glyph no other
++ has
++
++---
++ libass/ass.h         |  9 +++++++
++ libass/ass_font.c    | 58 +++++++++++++++++++++++++++++++++++++++++++-
++ libass/ass_library.c |  8 ++++++
++ libass/ass_library.h |  1 +
++ libass/libass.sym    |  1 +
++ 5 files changed, 76 insertions(+), 1 deletion(-)
++
++diff --git a/libass/ass.h b/libass/ass.h
++index efd18c8..a4e82df 100644
++--- a/libass/ass.h
+++++ b/libass/ass.h
++@@ -310,6 +310,15 @@ void ass_library_done(ASS_Library *priv);
++  */
++ void ass_set_fonts_dir(ASS_Library *priv, const char *fonts_dir);
++ 
+++/**
+++ * \brief Set a font file asked only for a glyph that no other font has: not the
+++ * track's own, the font provider's nor the default one of ass_set_fonts().
+++ * To be set before the renderer draws.
+++ * \param priv library handle
+++ * \param path path of the font file, copied, or NULL for none
+++ */
+++void ass_set_last_font(ASS_Library *priv, const char *path);
+++
++ /**
++  * \brief Whether fonts should be extracted from track data.
++  * \param priv library handle
++diff --git a/libass/ass_font.c b/libass/ass_font.c
++index 312fee2..6251c5a 100644
++--- a/libass/ass_font.c
+++++ b/libass/ass_font.c
++@@ -414,6 +414,10 @@ FT_Face ass_face_stream(ASS_Library *lib, FT_Library ftlib, const char *name,
++     return face;
++ }
++ 
+++// Faces that no font selector numbered.
+++#define DEFAULT_FACE_UID (-1)
+++#define LAST_FACE_UID    (-2)
+++
++ /**
++  * \brief Select a face with the given charcode and add it to ASS_Font
++  * \return index of the new face in font->faces, -1 if failed
++@@ -422,7 +426,7 @@ static int add_face(ASS_FontSelector *fontsel, ASS_Font *font, uint32_t ch)
++ {
++     char *path;
++     char *postscript_name = NULL;
++-    int i, index, uid;
+++    int i, index, uid = DEFAULT_FACE_UID;
++     ASS_FontStream stream = { NULL, NULL };
++     FT_Face face;
++     int ret = -1;
++@@ -471,6 +475,46 @@ fail:
++     return ret;
++ }
++ 
+++/**
+++ * \brief Get the face of ass_set_last_font(), added to ASS_Font the first time
+++ * \param beside the face whose glyphs its own are sized as
+++ * \return index of the face in font->faces, -1 if there is none
+++ */
+++static int get_last_face(ASS_Font *font, int beside)
+++{
+++    for (int i = 0; i < font->n_faces; i++)
+++        if (font->faces_uid[i] == LAST_FACE_UID)
+++            return i;
+++
+++    if (!font->library->last_font || font->n_faces == ASS_FONT_MAX_FACES)
+++        return -1;
+++
+++    FT_Face face = ass_face_open(font->library, font->ftlibrary,
+++                                 font->library->last_font, NULL, 0);
+++    if (!face)
+++        return -1;
+++
+++    ass_charmap_magic(font->library, face);
+++    set_font_metrics(face);
+++
+++    // A face is sized by its ascent and descent, so with those of the face
+++    // beside it an em is as large in both.
+++    FT_Face other = font->faces[beside];
+++    if (other->units_per_EM && face->units_per_EM) {
+++        face->ascender = FT_MulDiv(other->ascender, face->units_per_EM, other->units_per_EM);
+++        face->descender = FT_MulDiv(other->descender, face->units_per_EM, other->units_per_EM);
+++        face->height = face->ascender - face->descender;
+++    }
+++
+++    font->faces[font->n_faces] = face;
+++    font->faces_uid[font->n_faces] = LAST_FACE_UID;
+++    if (!ass_create_hb_font(font, font->n_faces)) {
+++        FT_Done_Face(face);
+++        return -1;
+++    }
+++    return font->n_faces++;
+++}
+++
++ /**
++  * \brief Create a new ASS_Font according to "desc" argument
++  */
++@@ -646,6 +690,8 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
++     }
++ 
++     for (i = 0; i < font->n_faces && index == 0; ++i) {
+++        if (font->faces_uid[i] == LAST_FACE_UID)
+++            continue;
++         face = font->faces[i];
++         index = ass_font_index_magic(face, symbol);
++         if (index)
++@@ -685,6 +731,16 @@ int ass_font_get_index(ASS_FontSelector *fontsel, ASS_Font *font,
++                         font->desc.italic);
++             }
++         }
+++        if (index == 0) {
+++            int last = get_last_face(font, FFMAX(face_idx, 0));
+++            if (last >= 0) {
+++                index = ass_font_index_magic(font->faces[last], symbol);
+++                if (index)
+++                    index = FT_Get_Char_Index(font->faces[last], index);
+++                if (index)
+++                    *face_index = last;
+++            }
+++        }
++     }
++ 
++     // FIXME: make sure we have a valid face_index. this is a HACK.
++diff --git a/libass/ass_library.c b/libass/ass_library.c
++index a27aada..3351e12 100644
++--- a/libass/ass_library.c
+++++ b/libass/ass_library.c
++@@ -58,6 +58,7 @@ void ass_library_done(ASS_Library *priv)
++ {
++     if (priv) {
++         ass_set_fonts_dir(priv, NULL);
+++        ass_set_last_font(priv, NULL);
++         ass_set_style_overrides(priv, NULL);
++         ass_clear_fonts(priv);
++         free(priv);
++@@ -71,6 +72,13 @@ void ass_set_fonts_dir(ASS_Library *priv, const char *fonts_dir)
++     priv->fonts_dir = fonts_dir ? strdup(fonts_dir) : 0;
++ }
++ 
+++void ass_set_last_font(ASS_Library *priv, const char *path)
+++{
+++    free(priv->last_font);
+++
+++    priv->last_font = path ? strdup(path) : NULL;
+++}
+++
++ void ass_set_extract_fonts(ASS_Library *priv, int extract)
++ {
++     priv->extract_fonts = !!extract;
++diff --git a/libass/ass_library.h b/libass/ass_library.h
++index 0a97960..d3d8589 100644
++--- a/libass/ass_library.h
+++++ b/libass/ass_library.h
++@@ -31,6 +31,7 @@ typedef struct {
++ 
++ struct ass_library {
++     char *fonts_dir;
+++    char *last_font;
++     int extract_fonts;
++     char **style_overrides;
++ 
++diff --git a/libass/libass.sym b/libass/libass.sym
++index b8a60d0..ecd96b6 100644
++--- a/libass/libass.sym
+++++ b/libass/libass.sym
++@@ -2,6 +2,7 @@ ass_library_init
++ ass_library_done
++ ass_library_version
++ ass_set_fonts_dir
+++ass_set_last_font
++ ass_set_extract_fonts
++ ass_set_style_overrides
++ ass_renderer_init
++-- 
++2.55.0
++
+diff --git a/contrib/src/ass/rules.mak b/contrib/src/ass/rules.mak
+index 4171273e3c..a7d90580d7 100644
+--- a/contrib/src/ass/rules.mak
++++ b/contrib/src/ass/rules.mak
+@@ -39,6 +39,7 @@ libass: libass-$(ASS_VERSION).tar.gz .sum-ass
+ 	$(UNPACK)
+ 	$(UPDATE_AUTOCONFIG)
+ 	$(APPLY) $(SRC)/ass/0001-aarch64-Set-the-right-intended-alignment-for-constan.patch
++	$(APPLY) $(SRC)/ass/0002-add-ass_set_last_font.patch
+ 	$(MOVE)
+ 
+ DEPS_ass = freetype2 $(DEPS_freetype2) fribidi $(DEPS_fribidi) iconv $(DEPS_iconv) harfbuzz $(DEPS_harfbuzz)
+diff --git a/modules/codec/libass.c b/modules/codec/libass.c
+index 0597b2f3bc..57164ef888 100644
+--- a/modules/codec/libass.c
++++ b/modules/codec/libass.c
+@@ -211,6 +211,15 @@ static int Create( vlc_object_t *p_this )
+         free( psz_fontsdir );
+     }
+ 
++#ifdef __ANDROID__
++    char *psz_lastfont = var_InheritString( p_dec, "freetype-last-font" );
++    if( psz_lastfont )
++    {
++        ass_set_last_font( p_library, psz_lastfont );
++        free( psz_lastfont );
++    }
++#endif
++
+     ass_set_extract_fonts( p_library, true );
+     ass_set_style_overrides( p_library, NULL );
+ 
+diff --git a/modules/text_renderer/freetype/fonts/android.c b/modules/text_renderer/freetype/fonts/android.c
+index ab77d5acf5..52d55dfea1 100644
+--- a/modules/text_renderer/freetype/fonts/android.c
++++ b/modules/text_renderer/freetype/fonts/android.c
+@@ -436,6 +436,34 @@ static int Android_ParseSystemFonts( filter_t *p_filter, const char *psz_path,
+     return i_ret;
+ }
+ 
++/* The font of "freetype-last-font", after every fallback the system lists. */
++static int Android_AddLastFont( filter_t *p_filter )
++{
++    filter_sys_t *p_sys = p_filter->p_sys;
++    char *psz_path = var_InheritString( p_filter, "freetype-last-font" );
++    if( !psz_path )
++        return VLC_SUCCESS;
++
++    vlc_family_t *p_family =
++        NewFamily( p_filter, NULL, &p_sys->p_families, &p_sys->family_map, NULL );
++    if( unlikely( !p_family ) )
++    {
++        free( psz_path );
++        return VLC_ENOMEM;
++    }
++    if( unlikely( !NewFont( psz_path, 0, false, false, p_family ) ) )
++        return VLC_ENOMEM;
++
++    vlc_family_t *p_fallback =
++        NewFamily( p_filter, p_family->psz_name,
++                   NULL, &p_sys->fallback_map, FB_LIST_DEFAULT );
++    if( unlikely( !p_fallback ) )
++        return VLC_ENOMEM;
++    p_fallback->p_fonts = p_family->p_fonts;
++
++    return VLC_SUCCESS;
++}
++
+ int Android_Prepare( filter_t *p_filter )
+ {
+     if( Android_ParseSystemFonts( p_filter, ANDROID_SYSTEM_FONTS_NOUGAT, true ) != VLC_SUCCESS )
+@@ -448,7 +476,7 @@ int Android_Prepare( filter_t *p_filter )
+             return VLC_ENOMEM;
+     }
+ 
+-    return VLC_SUCCESS;
++    return Android_AddLastFont( p_filter );
+ }
+ 
+ const vlc_family_t *Android_GetFamily( filter_t *p_filter, const char *psz_family )
+diff --git a/modules/text_renderer/freetype/freetype.c b/modules/text_renderer/freetype/freetype.c
+index 4c99697a40..37a23ca829 100644
+--- a/modules/text_renderer/freetype/freetype.c
++++ b/modules/text_renderer/freetype/freetype.c
+@@ -83,6 +83,10 @@ static void Destroy( vlc_object_t * );
+ #define FAMILY_LONGTEXT N_("Font family for the font you want to use")
+ #define FONT_LONGTEXT N_("Font file for the font you want to use")
+ 
++#define LAST_FONT_TEXT N_("Last font")
++#define LAST_FONT_LONGTEXT N_("Font file asked only for a character that no " \
++    "other font has, in styled subtitles too")
++
+ #define FONTSIZE_TEXT N_("Font size in pixels")
+ #define FONTSIZE_LONGTEXT N_("This is the default size of the fonts " \
+     "that will be rendered on the video. " \
+@@ -165,6 +169,9 @@ vlc_module_begin ()
+     add_loadfile( "freetype-font", DEFAULT_FONT_FILE, FONT_TEXT, FONT_LONGTEXT, false )
+     add_loadfile( "freetype-monofont", DEFAULT_MONOSPACE_FONT_FILE, MONOSPACE_FONT_TEXT, FONT_LONGTEXT, false )
+ #endif
++#ifdef __ANDROID__
++    add_loadfile( "freetype-last-font", NULL, LAST_FONT_TEXT, LAST_FONT_LONGTEXT, true )
++#endif
+ 
+     add_integer( "freetype-fontsize", 0, FONTSIZE_TEXT,
+                  FONTSIZE_LONGTEXT, true )
+-- 
+2.55.0
+
